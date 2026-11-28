@@ -4,9 +4,10 @@ window.L2Modern=(()=>{
  const icon=key=>`<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[key]||paths.grid}"/></svg>`;
  const destinations=[['hoje','Hoje','grid'],['clientes','Clientes','users'],['rota','Rota','shop'],['pedidos','Pedidos','bag'],['registro','Atender','chat']];
  const sidebarGroups=[
-  {label:'Comercial',icon:'bag',tabs:['clientes','crm','rota','registro','pedidos','whatsapp']},
-  {label:'Operações',icon:'columns',tabs:['operations','estoque','marcas','industries']},
-  {label:'Escritório',icon:'wallet',tabs:['office','finance','cash','personal']},
+  {label:'Comercial',icon:'users',tabs:['clientes','crm','rota','registro','whatsapp']},
+  {label:'Pedidos',icon:'bag',tabs:['pedidos','marcas','industries']},
+  {label:'Operações',icon:'columns',tabs:['operations','estoque','office']},
+  {label:'Financeiro',icon:'wallet',tabs:['finance','cash','personal']},
   {label:'Gestão',icon:'grid',tabs:['gestao','crescimento','routine','admin']}
  ];
  const tabLabels={rota:'Minha rota',registro:'Registrar atendimento',crm:'Visão 360°',whatsapp:'Chat e tabelas',
