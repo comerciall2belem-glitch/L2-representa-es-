@@ -1216,10 +1216,15 @@ def sync(data: Sync, authorization: str | None = Header(default=None)):
                     if kind=='route':strategic_crm.validate_route_record(con,obj)
                     if kind=='task':
                         field_assistant.validate_agenda_task(con,user,obj,previous_entity[0] if previous_entity else None)
+                        if obj.get('completedByVisitId'):
+                            visit=con.execute("SELECT payload FROM entities WHERE kind='visit' AND id=%s",(obj['completedByVisitId'],)).fetchone()
+                            if not visit or visit[0].get('clientId')!=obj.get('clientId') or visit[0].get('user')!=obj.get('user') or visit[0].get('sourceTaskId')!=entity_id or visit[0].get('result') not in ('Visitado - pedido','Visitado - sem pedido','Contato remoto'):
+                                raise HTTPException(400,'Conclusão precisa corresponder ao atendimento registrado')
+                            if obj.get('status')=='Concluída':obj['completedAt']=visit[0].get('date')
                         # The sync transaction already holds the shared advisory lock.
                         # Do not block completion or editing of legacy duplicate records.
                         if not previous_entity and obj.get('status')=='Aberta':
-                            for field in ('sourceOpportunityId','sourceVisitId'):
+                            for field in ('sourceOpportunityId','sourceVisitId','sourceInteractionId'):
                                 if obj.get(field) and con.execute(
                                     "SELECT 1 FROM entities WHERE kind='task' AND id<>%s AND payload->>%s=%s AND payload->>'status'='Aberta' AND payload->>'clientId'=%s AND payload->>'user'=%s LIMIT 1",
                                     (entity_id,field,obj[field],obj.get('clientId'),obj.get('user'))).fetchone():
