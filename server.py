@@ -501,7 +501,7 @@ def scoped_rows(con, kind, user):
         return [row[1] for row in con.execute("SELECT id,payload FROM entities WHERE kind='client' ORDER BY updated_at,id") if row[0] in allowed or row[1].get('owner')==user]
     if kind in ('visit','order','task','opportunity','interaction','fulfillment','lead','settlement'):
         client_ids={row[0] for row in con.execute("SELECT id FROM entities WHERE kind='client' AND payload->>'owner'=%s",(user,))}|allowed
-        return [row[0] for row in con.execute('SELECT payload FROM entities WHERE kind=%s ORDER BY updated_at,id',(kind,)) if row[0].get('clientId') in client_ids or (kind=='task' and not row[0].get('clientId') and row[0].get('user')==user)]
+        return [row[0] for row in con.execute('SELECT payload FROM entities WHERE kind=%s ORDER BY updated_at,id',(kind,)) if (row[0].get('clientId') in client_ids and (kind not in ('opportunity','task') or row[0].get('owner' if kind=='opportunity' else 'user')==user)) or (kind=='task' and not row[0].get('clientId') and row[0].get('user')==user)]
     if kind=='route':
         client_ids={row[0] for row in con.execute("SELECT id FROM entities WHERE kind='client' AND payload->>'owner'=%s",(user,))}|allowed
         return [row[0] for row in con.execute("SELECT payload FROM entities WHERE kind='route' ORDER BY updated_at,id") if row[0].get('clientId') in client_ids and row[0].get('user')==user]
@@ -1107,6 +1107,21 @@ def sync(data: Sync, authorization: str | None = Header(default=None)):
                     if previous_entity and previous_entity[0].get('clientId'):
                         check_client_scope(con,user,previous_entity[0]['clientId'])
                     if obj.get('clientId'): check_client_scope(con,user,obj['clientId'])
+                    if target_kind in ('opportunity','task') and is_seller(con,user):
+                        owner_key='owner' if target_kind=='opportunity' else 'user'
+                        if previous_entity and previous_entity[0].get(owner_key)!=user:
+                            raise HTTPException(403,'Registro fora da sua responsabilidade')
+                        if not kind.startswith('delete_') and obj.get(owner_key)!=user:
+                            raise HTTPException(403,'Responsável deve ser o vendedor autenticado')
+                    if kind=='task':
+                        source_id=obj.get('sourceOpportunityId')
+                        if previous_entity and previous_entity[0].get('sourceOpportunityId') and source_id!=previous_entity[0]['sourceOpportunityId']:
+                            raise HTTPException(400,'Vínculo da tarefa não pode mudar')
+                        if source_id:
+                            source=con.execute("SELECT payload FROM entities WHERE kind='opportunity' AND id=%s",(source_id,)).fetchone()
+                            if not source or source[0].get('clientId')!=obj.get('clientId') or source[0].get('owner')!=obj.get('user'):
+                                raise HTTPException(400,'Tarefa não corresponde à oportunidade')
+                            check_client_scope(con,user,source[0]['clientId'])
                     if target_kind=='visit':
                         authorize_visit_change(user,is_seller(con,user),obj,previous_entity[0] if previous_entity else None,kind=='delete_visit')
                     if kind=='route':strategic_crm.validate_route_record(con,obj)
