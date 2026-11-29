@@ -43,5 +43,14 @@ const fs=require('fs'),assert=require('node:assert/strict'),{JSDOM}=require(proc
  w.fetch=async(url,opts)=>{calls.push({url,opts});return {ok:true,json:async()=>({qualification:{tag:'TDC qualificado',score:100},clientId:'c1'})}};
  await w.L2Strategy.qualify({preventDefault(){},target:form});const payload=JSON.parse(calls.at(-1).opts.body);assert.equal(payload.latitude,null);assert.equal(payload.urgencyDays,7);assert(w.document.querySelector('#strategyNotice').textContent.includes('Incluído na carteira'));
  w.strategyState.pending.push({type:'client',data:{id:'c1'}});const before=calls.length;await w.L2Strategy.qualify({preventDefault(){},target:form});assert.equal(calls.length,before);assert(w.document.querySelector('#strategyNotice').textContent.includes('Sincronize'));
+ if(user==='Erika'){
+  w.strategyState.opportunities=[{id:'crm-own',clientId:'c1',owner:user,stage:'Prospectado',brand:'Marca',amount:100},{id:'crm-other',clientId:'c1',owner:'Outro',stage:'Prospectado',brand:'Marca',amount:200}];
+  w.HTMLDialogElement.prototype.showModal=function(){this.open=true};w.HTMLDialogElement.prototype.close=function(){this.open=false;this.dispatchEvent(new w.Event('close'))};
+  let saved=[];w.fetch=async(url,opts)=>{if(opts.method==='PUT'){const data=JSON.parse(opts.body);saved=[...saved.filter(x=>x.id!==data.id),data]}return {ok:true,json:async()=>saved}};
+  await w.crmDrawerOpen('crm-other');assert.equal(w.document.querySelector('#crmAccountDrawer'),null);
+  await w.crmDrawerOpen('crm-own');let drawer=w.document.querySelector('#crmAccountDrawer');assert(drawer.open);assert(drawer.textContent.includes('Contatos da empresa'));assert.equal(drawer.querySelector('img'),null);
+  const cf=drawer.querySelector('[data-contact-form]');cf.elements.name.value='Contato teste';cf.elements.role.value='Decisor';await cf.onsubmit({preventDefault(){}});assert(drawer.textContent.includes('confirmado na nuvem'));
+  drawer.querySelector('[data-close]').click();await w.crmDrawerOpen('crm-own');drawer=w.document.querySelector('#crmAccountDrawer');assert(drawer.textContent.includes('Contato teste'));drawer.querySelector('[data-close]').click();
+ }
  dom.window.close();
  }console.log('TDC/SRI/MCR/Preposto: 5 profiles, forms, escaping, API payload and pending-queue protection passed');})().catch(e=>{console.error(e);process.exit(1)});
