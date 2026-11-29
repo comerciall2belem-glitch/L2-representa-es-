@@ -19,20 +19,31 @@ def preferences(con,user):
 
 def select_alerts(clients,orders,reviews,prefs,today):
     reviewed_today=sum(crm.local_date(r.get('date'))==today for r in reviews)
+    orders_by_client={}
+    for order in orders:
+        orders_by_client.setdefault(order.get('clientId'),[]).append(order)
+    review_dates={}
+    for review in reviews:
+        d=crm.local_date(review.get('date'))
+        key=review.get('clientId')
+        if d and d<=today and (key not in review_dates or d>review_dates[key]):
+            review_dates[key]=d
     remaining=max(0,prefs.dailyLimit-reviewed_today);rows=[]
     if not prefs.enabled:return [],remaining
     for client in clients:
-        info=crm.cadence(client,orders,today=today);age=info['daysSincePurchase']
+        info=crm.cadence(client,orders_by_client.get(client['id'],[]),today=today);age=info['daysSincePurchase']
         if age is None:continue
         threshold=info['cycleDays'] if info['cycleSource']=='Histórico' else prefs.fallbackDays
         if age<=threshold:continue
-        last=next((crm.local_date(r.get('date')) for r in reviews if r.get('clientId')==client['id']),None)
+        last=review_dates.get(client['id'])
         if last and (today-last).days<prefs.intervalDays:continue
         rows.append({'clientId':client['id'],'name':client['name'],'phone':client.get('phone',''),
             'lastPurchase':info['lastPurchase'],'days':age,'limitDays':threshold,
             'basis':'Ciclo de compra' if info['cycleSource']=='Histórico' else 'Limite sem ciclo',
-            'message':'Olá! Aqui é da L2 Representações. Gostaria de conferir a reposição e as oportunidades para sua loja. Podemos conversar?','overdueDays':age-threshold})
-    return sorted(rows,key=lambda r:(-r['overdueDays'],r['name']))[:remaining],remaining
+            'message':'Olá! Aqui é da L2 Representações. Gostaria de conferir a reposição e as oportunidades para sua loja. Podemos conversar?','overdueDays':age-threshold,
+            'actionType':'Reativação' if age>=60 else 'Reposição',
+            'priority':'Alta' if age>=60 else 'Normal'})
+    return sorted(rows,key=lambda r:(r['actionType']!='Reativação',-r['overdueDays'],r['name'],r['clientId']))[:remaining],remaining
 
 @router.get('/settings')
 def get_settings(authorization:str|None=Header(default=None)):
