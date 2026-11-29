@@ -134,3 +134,27 @@ def test_converted_snapshot_survives_price_and_table_changes(environment):
         with server.db() as con:
             price['price']='100.00';cpq.put(con,'price',price)
             table['active']=True;cpq.put(con,'price_table',table)
+
+def test_crm_contacts_persist_and_deny_direct_access(environment):
+    server,client=environment
+    with server.db() as con:
+        cpq.put(con,'opportunity',{'id':'crm-contact-test','clientId':'ci-client','owner':'Erika','brand':'Marca CI','stage':'Prospectado','amount':'100'})
+        cpq.put(con,'opportunity',{'id':'crm-other-owner','clientId':'ci-client','owner':'Outro','brand':'Marca CI','stage':'Prospectado','amount':'100'})
+    url='/api/crm/opportunities/crm-contact-test/contacts'
+    first={'id':'contact-a','name':'Compradora','role':'Decisor','phone':'91999999999','email':'compradora@example.com'}
+    second={'id':'contact-b','name':'Financeiro','role':'Financeiro','phone':'','email':''}
+    assert client.get(url,headers=header('Outro')).status_code==403
+    assert client.get('/api/crm/opportunities/crm-other-owner/contacts',headers=header()).status_code==403
+    assert client.put(url+'/contact-a',json=first,headers=header('Outro')).status_code==403
+    assert client.delete(url+'/contact-a',headers=header('Outro')).status_code==403
+    assert client.put(url+'/contact-a',json=first,headers=header()).status_code==200
+    assert client.put(url+'/contact-b',json=second,headers=header()).status_code==200
+    assert {x['id'] for x in client.get(url,headers=header()).json()} >= {'contact-a','contact-b'}
+    first['name']='Compradora atualizada'
+    assert client.put(url+'/contact-a',json=first,headers=header()).status_code==200
+    with server.db() as con:
+        saved=cpq.get(con,'client','ci-client')['crmContacts']
+        assert next(x for x in saved if x['id']=='contact-a')['name']==first['name']
+    assert client.delete(url+'/contact-b',headers=header()).status_code==200
+    assert 'contact-b' not in {x['id'] for x in client.get(url,headers=header()).json()}
+    assert client.get('/api/crm/opportunities/does-not-exist/contacts',headers=header()).status_code==404
