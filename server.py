@@ -1190,7 +1190,16 @@ def sync(data: Sync, authorization: str | None = Header(default=None)):
                     if target_kind=='visit':
                         authorize_visit_change(user,is_seller(con,user),obj,previous_entity[0] if previous_entity else None,kind=='delete_visit')
                     if kind=='route':strategic_crm.validate_route_record(con,obj)
-                    if kind=='task':field_assistant.validate_agenda_task(con,user,obj,previous_entity[0] if previous_entity else None)
+                    if kind=='task':
+                        field_assistant.validate_agenda_task(con,user,obj,previous_entity[0] if previous_entity else None)
+                        # The sync transaction already holds the shared advisory lock.
+                        # Do not block completion or editing of legacy duplicate records.
+                        if not previous_entity and obj.get('status')=='Aberta':
+                            for field in ('sourceOpportunityId','sourceVisitId'):
+                                if obj.get(field) and con.execute(
+                                    "SELECT 1 FROM entities WHERE kind='task' AND id<>%s AND payload->>%s=%s AND payload->>'status'='Aberta' AND payload->>'clientId'=%s AND payload->>'user'=%s LIMIT 1",
+                                    (entity_id,field,obj[field],obj.get('clientId'),obj.get('user'))).fetchone():
+                                    raise HTTPException(409,'Já existe uma tarefa aberta para esta origem. Use a tarefa existente.')
                 if kind.startswith('delete_') and kind not in ('delete_industry','delete_price_table','delete_price','delete_client','delete_order'):
                     base=kind[7:]
                     required='finance' if base in ('settlement','cash_entry','commission_rate','commission_receipt','office_finance','office_budget','office_monthly_close') else 'routes' if base=='route' else 'office' if base.startswith('office_') or base=='fulfillment' else 'commercial'
