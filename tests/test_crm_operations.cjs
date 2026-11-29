@@ -48,3 +48,20 @@ assert.equal(crm.filterPending([{due:'2026-10-05'},{due:'2026-10-06'},{due:'2026
  ];
  assert.deepEqual(crm.dailyPriorities(rows,[{id:'a',abc:'A'}],day,alice).map(x=>x.id),['b','a','0','1','2']);
 }
+
+{
+ const day='2026-11-28',o={id:'o1',clientId:'a',owner:'Erika',stage:'Negociação',amount:'100.10',followUp:'2026-11-27',next:'Retorno'};
+ const state={clients:[{id:'a'},{id:'b'}],opportunities:[o],tasks:[],visits:[{clientId:'a',date:'2026-11-28',result:'Não visitado'},{clientId:'a',date:'2026-11-24',result:'Contato remoto'}],interactions:[{clientId:'a',at:'2026-11-29',type:'Ligação',text:'Futuro'}]};
+ let f=crm.b2bFacts(state,[o,o,{...o,id:'outside',clientId:'c'}],day);
+ assert.equal(f.length,1);assert.equal(f[0].age,4);assert.equal(f[0].alert,true);
+ state.tasks=[{id:'t',sourceOpportunityId:'o1',clientId:'a',user:'Erika',date:'2026-11-30',text:'Reunião',status:'Aberta'}];
+ f=crm.b2bFacts(state,[o],day);assert.equal(f[0].action.date,'2026-11-30');assert.equal(f[0].alert,false);
+ assert.equal(crm.overview(state,day).pending.length,1);assert.equal(crm.overview(state,day).pending[0].due,'2026-11-30');
+ state.tasks[0].status='Concluída';
+ f=crm.b2bFacts(state,[o],day);assert.equal(f[0].action.date,'');assert.equal(f[0].alert,true);assert.equal(crm.overview(state,day).pending.length,0);
+ state.interactions.push({clientId:'a',at:'2026-11-21',type:'Ligação',text:'Contato'});state.visits=[];
+ assert.equal(crm.b2bFacts(state,[o],day)[0].age,7);
+ assert.equal(crm.b2bFacts(state,[{...o,stage:'Pedido confirmado'}],day)[0].active,false);
+ assert.equal(crm.b2bFacts(state,[{...o,stage:'Ganho'}],day)[0].stage,'Negociação');
+}
+console.log('Funil B2B: contatos reais, escopo, deduplicação, reagendamento e conclusão: OK');

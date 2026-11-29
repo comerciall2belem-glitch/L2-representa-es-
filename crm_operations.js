@@ -6,13 +6,33 @@
  const dayNumber=x=>Date.parse(date(x)+'T12:00:00Z')/86400000;
  const businessDays=month=>{const result=[];const [y,m]=month.split('-').map(Number);for(let d=1;d<=31;d++){const x=new Date(Date.UTC(y,m-1,d,12));if(x.getUTCMonth()!==m-1)break;if(x.getUTCDay()>0&&x.getUTCDay()<6)result.push(x.toISOString().slice(0,10));}return result;};
  const routineReminder=x=>x.source==='MCR'&&x.text==='Contato de acompanhamento'&&(!x.priority||x.priority==='Normal')&&!x.sourceVisitId&&!x.sourceOpportunityId;
+ function opportunityAction(o,tasks){
+  const linked=(tasks||[]).filter(t=>t.sourceOpportunityId===o.id&&t.clientId===o.clientId&&(t.user||t.owner)===o.owner);
+  const ranked=xs=>xs.slice().sort((a,b)=>String(b.updatedAt||b.date||'').localeCompare(String(a.updatedAt||a.date||''))||String(b.id||'').localeCompare(String(a.id||'')));
+  const open=ranked(linked.filter(t=>!closed(t.status)))[0];
+  if(open)return {date:date(open.date),text:open.text||'',taskId:open.id};
+  if(linked.length)return {date:'',text:'',taskId:null};
+  return {date:date(o.followUp),text:o.next||'',taskId:null};
+ }
+ function b2bFacts(state,rows,day){
+  const clients=new Set((state.clients||[]).map(c=>c.id)),seen=new Set();
+  const canonical=x=>({Qualificado:'Prospectado','Visita agendada':'Prospectado',Ganho:'Negociação',Faturado:'Pós-venda',Entregue:'Pós-venda'})[x]||x;
+  const last=new Map();
+  const add=(id,raw)=>{let d=date(raw);if(d&&d<=day&&(!last.has(id)||last.get(id)<d))last.set(id,d)};
+  for(const v of state.visits||[])if(attendedVisit(v))add(v.clientId,v.date||v.checkOut);
+  for(const i of state.interactions||[])if(['Conversa','Ligação','WhatsApp','E-mail','Reunião','Pós-venda'].includes(i.type)&&String(i.text||'').trim())add(i.clientId,i.date||i.at);
+  return rows.filter(o=>o.id&&clients.has(o.clientId)&&!seen.has(o.id)&&seen.add(o.id)).map(o=>{
+   const stage=canonical(o.stage),active=!closed(stage),age=last.has(o.clientId)?dayNumber(day)-dayNumber(last.get(o.clientId)):null,action=opportunityAction(o,state.tasks);
+   return {...o,stage,active,age,action,alert:active&&(age===null||age>=7||!action.date||!action.text||action.date<day)};
+  });
+ }
  function overview(state,day){
   const ids=new Set(state.clients.map(c=>c.id)),pending=new Map(),events=[];
   const add=(key,x)=>{if(!pending.has(key))pending.set(key,x)};
   const routineReminders=(state.tasks||[]).filter(x=>!closed(x.status)&&routineReminder(x)&&(!x.clientId||ids.has(x.clientId)));
   for(const x of state.tasks||[])if(!routineReminder(x)&&!closed(x.status)&&(!x.clientId||ids.has(x.clientId)))add(x.sourceVisitId?'visit:'+x.sourceVisitId:x.sourceOpportunityId?'opportunity:'+x.sourceOpportunityId:'task:'+x.id,{...x,kind:'task',due:date(x.date),title:x.text});
   for(const x of state.visits||[])if(!(state.tasks||[]).some(t=>t.sourceVisitId===x.id&&closed(t.status))&&ids.has(x.clientId)&&x.next&&x.returnDate&&!closed(x.nextStatus))add('visit:'+x.id,{...x,kind:'visit',due:date(x.returnDate),title:x.next});
-  for(const x of state.opportunities||[])if(ids.has(x.clientId)&&!closed(x.stage)&&!(state.tasks||[]).some(t=>t.sourceOpportunityId===x.id&&closed(t.status)&&t.date===x.followUp&&t.text===(x.next||'Retornar negociação '+x.brand)))add('opportunity:'+x.id,{...x,kind:'opportunity',due:date(x.followUp),title:x.next||'Retornar negociação '+x.brand});
+  for(const x of state.opportunities||[])if(ids.has(x.clientId)&&!closed(x.stage)){const a=opportunityAction(x,state.tasks);if(a.date||a.text)add('opportunity:'+x.id,{...x,kind:'opportunity',due:a.date,title:a.text||'Retornar negociação '+x.brand});}
   const attendedVisits=(state.visits||[]).filter(attendedVisit);
   for(const x of state.routes||[])if(ids.has(x.clientId)&&!closed(x.status)&&x.status!=='Cliente ausente'&&!attendedVisits.some(v=>
    v.clientId===x.clientId&&(v.routeId?v.routeId===x.id:v.date===x.date)
@@ -72,6 +92,6 @@
   const week=Array.from({length:6},(_,i)=>{const d=new Date((monday+i)*86400000).toISOString().slice(0,10),planned=routes.filter(v=>date(v.date)===d),actual=contacts(d);return {date:d,planned:new Set(planned.map(v=>v.clientId).filter(Boolean)).size,attended:actual.size,sales:orders.filter(o=>date(o.date)===d).reduce((n,o)=>n+Number(o.amount||0),0)}});
   return {planned:week.find(x=>x.date===day)?.planned||0,attended:todayContacts.size,prospects:prospects.size,pending:pending.length,priorities:dailyPriorities(pending,clients,day,user),orders:orders.filter(o=>date(o.date)===day).length,sales:orders.filter(o=>date(o.date)===day).reduce((n,o)=>n+Number(o.amount||0),0),week};
  }
- root.CRMOperations={sellerDay,routineReminder,historicalForecast,attendedVisit,overview,targets,businessDays,closed,filterPending,dailyPriorities};
+ root.CRMOperations={b2bFacts,opportunityAction,sellerDay,routineReminder,historicalForecast,attendedVisit,overview,targets,businessDays,closed,filterPending,dailyPriorities};
  if(typeof module!=='undefined')module.exports=root.CRMOperations;
 })(typeof window==='undefined'?globalThis:window);
