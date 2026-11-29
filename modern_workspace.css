@@ -220,3 +220,5 @@
 
 /* Navigation labels explain the task without changing module permissions. */
 .l2-nav-copy{display:grid;gap:3px;min-width:0}.l2-nav-copy strong{font-size:13px;font-weight:600;line-height:1.2}.l2-nav-copy small{font-size:11px;line-height:1.3;color:#b9cdcf;font-weight:400}.l2-modern #tabs .l2-sidebar-links button{align-items:flex-start;padding:9px 8px;gap:9px}.l2-modern #tabs .l2-sidebar-links button svg{width:17px;height:17px;margin-top:2px;color:#dec48e}.l2-modern #tabs button[aria-current=page] .l2-nav-copy small{color:#edf4f4}
+
+.l2-b2b-check progress{width:100%;accent-color:#203e47}.l2-b2b-check article{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:12px 0;border-bottom:1px solid var(--line)}.l2-b2b-check article>div{display:grid;gap:4px;min-width:0}.l2-b2b-check article small{color:#546b70}.l2-b2b-check article b{color:#203e47}.l2-b2b-check article button{flex-shrink:0}@media(max-width:390px){.l2-b2b-check article{align-items:flex-start;flex-direction:column}.l2-b2b-check article button{width:100%}}
