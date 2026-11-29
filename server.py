@@ -1129,6 +1129,30 @@ def sync(data: Sync, authorization: str | None = Header(default=None)):
         con.execute('SELECT pg_advisory_xact_lock(%s)',(8239020,))
         account=con.execute('SELECT role,sectors FROM app_users WHERE username=%s AND active',(user,)).fetchone()
         permissions=effective_sectors(user,account[0],account[1]) if account else set()
+        # Materialize only the current occurrence, using one stable ID per person and routine.
+        # Generic deliverables avoid exposing financial details to unauthorized profiles.
+        if {'office','commercial','management','finance'} & permissions:
+            now_local=datetime.now(TZ)
+            day=now_local.date()
+            from datetime import timedelta
+            next_day=day+timedelta(days=1)
+            while next_day.weekday()>=5:
+                next_day+=timedelta(days=1)
+            rules={
+                'Diário — 09h':(day.weekday()<6,'09:00','Validar agenda e prioridades do dia'),
+                'Diário — 18h':(day.weekday()<6,'18:00','Revisar pendências e próximas ações'),
+                'Sexta — 17h':(day.weekday()==4,'17:00','Preparar plano da próxima semana'),
+                'Último dia útil':(day.weekday()<5 and next_day.month!=day.month,'17:00','Revisar fechamento do mês e decisões')
+            }
+            for (ritual,) in con.execute("SELECT payload FROM entities WHERE kind='office_ritual'"):
+                moment=ritual.get('Momento')
+                if moment not in rules or ritual.get('Status') in ('Inativo','Cancelado','Cancelada'):continue
+                enabled,hour,title=rules[moment]
+                members={x.strip() for x in str(ritual.get('Responsáveis') or '').split('+')}
+                if not enabled or ('Todos' not in members and user not in members and not (user=='Ana Paula' and 'Ana' in members)):continue
+                task_id='ritual-'+hashlib.sha256((str(ritual.get('id'))+'|'+day.isoformat()+'|'+user).encode()).hexdigest()
+                item={'id':task_id,'text':title,'user':user,'clientId':'','date':day.isoformat(),'time':hour,'status':'Aberta','priority':'Normal','source':'office_ritual','type':'Lembrete'}
+                con.execute("INSERT INTO entities(kind,id,payload) VALUES('task',%s,%s) ON CONFLICT(kind,id) DO NOTHING",(task_id,Jsonb(item)))
         # Catalog dependencies must exist before prices and orders, even in offline queues.
         changed=False
         priority={'industry':0,'price_table':1,'client':2,'price':3}
@@ -1190,7 +1214,16 @@ def sync(data: Sync, authorization: str | None = Header(default=None)):
                     if target_kind=='visit':
                         authorize_visit_change(user,is_seller(con,user),obj,previous_entity[0] if previous_entity else None,kind=='delete_visit')
                     if kind=='route':strategic_crm.validate_route_record(con,obj)
-                    if kind=='task':field_assistant.validate_agenda_task(con,user,obj,previous_entity[0] if previous_entity else None)
+                    if kind=='task':
+                        field_assistant.validate_agenda_task(con,user,obj,previous_entity[0] if previous_entity else None)
+                        # The sync transaction already holds the shared advisory lock.
+                        # Do not block completion or editing of legacy duplicate records.
+                        if not previous_entity and obj.get('status')=='Aberta':
+                            for field in ('sourceOpportunityId','sourceVisitId'):
+                                if obj.get(field) and con.execute(
+                                    "SELECT 1 FROM entities WHERE kind='task' AND id<>%s AND payload->>%s=%s AND payload->>'status'='Aberta' AND payload->>'clientId'=%s AND payload->>'user'=%s LIMIT 1",
+                                    (entity_id,field,obj[field],obj.get('clientId'),obj.get('user'))).fetchone():
+                                    raise HTTPException(409,'Já existe uma tarefa aberta para esta origem. Use a tarefa existente.')
                 if kind.startswith('delete_') and kind not in ('delete_industry','delete_price_table','delete_price','delete_client','delete_order'):
                     base=kind[7:]
                     required='finance' if base in ('settlement','cash_entry','commission_rate','commission_receipt','office_finance','office_budget','office_monthly_close') else 'routes' if base=='route' else 'office' if base.startswith('office_') or base=='fulfillment' else 'commercial'
