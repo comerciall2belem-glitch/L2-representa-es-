@@ -64,6 +64,14 @@
   const open=opportunities.filter(o=>!o.orderId&&rates[o.stage]),eligible=open.filter(o=>rates[o.stage].rate!==null);
   return {rates,open,eligible,unknown:open.length-eligible.length,expected:eligible.reduce((n,o)=>n+Math.round(Number(o.amount||0)*100*rates[o.stage].rate),0)/100};
  }
- root.CRMOperations={routineReminder,historicalForecast,attendedVisit,overview,targets,businessDays,closed,filterPending,dailyPriorities};
+ function sellerDay(state,day,user,seller){
+  const own=x=>(x.owner||x.user)===user, valid=o=>['Confirmado','Faturado','Entregue'].includes(o.status), visits=(state.visits||[]).filter(v=>v.user===user&&attendedVisit(v)), interactions=(state.interactions||[]).filter(own), contacts=d=>new Set([...visits.filter(v=>date(v.date)===d),...interactions.filter(v=>date(v.date||v.at)===d)].map(v=>v.clientId).filter(Boolean)), routes=(state.routes||[]).filter(v=>v.user===user&&!closed(v.status)&&v.status!=='Cliente ausente'), orders=(state.orders||[]).filter(o=>seller(o)===user&&valid(o)), clients=(state.clients||[]).filter(own), tasks=(state.tasks||[]).filter(own), opportunities=(state.opportunities||[]).filter(own);
+  const ids=new Set(clients.map(c=>c.id));const scoped={...state,clients,tasks,opportunities,visits,interactions,routes,orders,officeActions:[],officeCommercial:[],officeAdministrative:[],fulfillments:(state.fulfillments||[]).filter(own)};
+  const pending=overview(scoped,day).pending.filter(x=>x.due&&x.due<=day), todayContacts=contacts(day), prospects=new Set((state.leads||[]).filter(x=>own(x)&&date(x.createdAt)===day).map(x=>x.taxId||x.id).filter(Boolean));
+  const weekday=new Date(day+'T12:00:00Z').getUTCDay(), monday=dayNumber(day)-(weekday===0?6:weekday-1);
+  const week=Array.from({length:6},(_,i)=>{const d=new Date((monday+i)*86400000).toISOString().slice(0,10),planned=routes.filter(v=>date(v.date)===d),actual=contacts(d);return {date:d,planned:new Set(planned.map(v=>v.clientId).filter(Boolean)).size,attended:actual.size,sales:orders.filter(o=>date(o.date)===d).reduce((n,o)=>n+Number(o.amount||0),0)}});
+  return {planned:week.find(x=>x.date===day)?.planned||0,attended:todayContacts.size,prospects:prospects.size,pending:pending.length,priorities:dailyPriorities(pending,clients,day,user),orders:orders.filter(o=>date(o.date)===day).length,sales:orders.filter(o=>date(o.date)===day).reduce((n,o)=>n+Number(o.amount||0),0),week};
+ }
+ root.CRMOperations={sellerDay,routineReminder,historicalForecast,attendedVisit,overview,targets,businessDays,closed,filterPending,dailyPriorities};
  if(typeof module!=='undefined')module.exports=root.CRMOperations;
 })(typeof window==='undefined'?globalThis:window);
