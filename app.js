@@ -167,7 +167,7 @@ function render(preview=false){window.liveRenderOnly=preview;if(preview&&(tab===
 if(tab==='crescimento')h=(window.L2BI?.panel()||'')+renderCommercialDashboard();
 if(tab==='clientes')h=renderClientWorkspace();
 if(tab==='routine')h=window.L2Modern?.routinePanel()||'';
-if(tab==='crm')h=window.crmClientId?renderClientDrawer()+clientServiceHistoryHTML(window.crmClientId):(window.L2Modern?.pipeline()||'')+renderCRM();
+if(tab==='crm')h=window.crmClientId?renderClientDrawer()+clientServiceHistoryHTML(window.crmClientId)+clientAttachmentsHTML(window.crmClientId):(window.L2Modern?.pipeline()||'')+renderCRM();
  if(tab==='operations')h=renderOperations();
  if(tab==='estoque')h=window.L2Inventory?.shell()||'<p>Atualize o aplicativo para carregar o estoque.</p>';
  if(tab==='industries')h=L2Industries.panel();
@@ -326,6 +326,26 @@ async function deleteClientDocument(id,docId){
 
 const CRM_STAGES=['Prospectado','Proposta enviada','Negociação','Pedido confirmado','Pós-venda','Perdido'];
 const CRM_OWNERS=['Ana Paula','Euler','Laís','Marlene'];
+function clientAttachmentsHTML(id){
+ return `<section class="box" aria-label="Arquivos do cliente"><h3>Arquivos do cliente</h3><p class="muted">Fotos, comprovantes, notas fiscais e documentos já armazenados. Sem cópias.</p><button type="button" data-client="${esc(id)}" onclick="loadClientAttachments(this.dataset.client)">Consultar arquivos</button><div id="clientAttachmentsIndex" data-client="${esc(id)}" aria-live="polite"></div></section>`;
+}
+async function loadClientAttachments(id){
+ const panel=$('clientAttachmentsIndex'),token=s.token;if(!panel||panel.dataset.client!==id||!token)return;
+ panel.textContent='Consultando arquivos…';
+ try{
+ const r=await fetch(s.server+'/api/clients/'+encodeURIComponent(id)+'/attachments-index',{headers:{Authorization:'Bearer '+token},cache:'no-store'}),rows=await r.json();
+ if(!r.ok)throw Error(typeof rows.detail==='string'?rows.detail:'Consulta recusada');
+ if(panel!==$('clientAttachmentsIndex')||token!==s.token||window.crmClientId!==id)return;
+ const categories={photo:'Fotos de atendimento',order:'Comprovantes de pedidos',invoice:'XML de notas confrontadas',nfe:'Notas fiscais',contract:'Contratos',finance:'Documentos financeiros'};
+ panel.innerHTML=Object.entries(categories).map(([key,label])=>{const files=rows.filter(x=>x.category===key);return files.length?`<details><summary>${esc(label)} · ${files.length}</summary>${files.map(x=>`<div style="padding:8px 0;overflow-wrap:anywhere"><strong>${esc(x.name)}</strong><br><small>${esc(crmDateTime(x.createdAt))} · ${esc(x.uploadedBy)} · ${Math.ceil(Number(x.size||0)/1024)} KB</small><br><button type="button" class="secondary" data-source="${esc(x.source)}" data-parent="${esc(x.parentId)}" data-file="${esc(x.id)}" data-name="${esc(x.name)}" onclick="downloadIndexedClientFile(this.dataset)">Baixar</button></div>`).join('')}</details>`:''}).join('')||'<p>Nenhum arquivo disponível para este cliente.</p>';
+ }catch(e){if(panel===$('clientAttachmentsIndex')&&token===s.token)panel.textContent=e.message;}
+}
+async function downloadIndexedClientFile(data){
+ const token=s.token;if(!token)return;
+ const p=encodeURIComponent(data.parent),f=encodeURIComponent(data.file),paths={client:'/api/clients/'+p+'/documents/'+f,photo:'/api/visits/'+p+'/photos/'+f,order:'/api/orders/'+p+'/attachments/'+f,invoice:'/api/orders/'+p+'/invoices/'+f+'/file'},path=paths[data.source];
+ if(!path)return;
+ try{const r=await fetch(s.server+path,{headers:{Authorization:'Bearer '+token},cache:'no-store'});if(!r.ok)throw Error('Arquivo indisponível ou acesso restrito.');const blob=await r.blob();if(token===s.token)downloadBlob(blob,data.name);}catch(e){alert(e.message);}
+}
 function clientServiceHistoryHTML(id){
  if(!s.token||!s.clients.some(c=>c.id===id))return '';
  const rows=[],add=(kind,list,dateKey,title,detail,person)=>{for(const x of list||[])if(x.clientId===id&&x.id)rows.push({key:kind+':'+x.id,kind,at:dateKey(x),title:title(x),detail:detail(x),person:person(x)});};
