@@ -2069,6 +2069,36 @@ CREATE TABLE documentos_cliente (id TEXT PRIMARY KEY, client_id TEXT NOT NULL RE
     return Response(content=out.getvalue(),media_type='application/zip',
                     headers={'Content-Disposition':'attachment; filename="l2-one-portabilidade.zip"','Cache-Control':'no-store'})
 
+@app.get('/api/clients/{client_id}/attachments-index')
+def client_attachments_index(client_id: str, response: Response, authorization: str | None = Header(default=None)):
+    user=auth(authorization)
+    sectors=sectors_for(user)
+    response.headers['Cache-Control']='no-store'
+    files=[]
+    with db() as con:
+        client_document_access(con,client_id,user)
+        for r in con.execute("SELECT id,category,filename,octet_length(content),uploaded_by,created_at FROM documentos_cliente WHERE client_id=%s AND category<>'note' AND content IS NOT NULL AND (category<>'finance' OR %s) ORDER BY created_at DESC",(client_id,'finance' in sectors)):
+            files.append(dict(id=r[0],category=r[1],name=r[2],size=r[3],uploadedBy=r[4],createdAt=r[5].isoformat(),source='client',parentId=client_id))
+        if {'commercial','office'} & sectors:
+            for table,kind,parent,category in (('visit_photos','visit','visit_id','photo'),('order_attachments','order','order_id','order'),('order_invoices','order','order_id','invoice')):
+                query=f"SELECT a.id,a.filename,octet_length(a.content),a.uploaded_by,a.created_at,a.{parent} FROM {table} a JOIN entities e ON e.kind=%s AND e.id=a.{parent} WHERE e.payload->>'clientId'=%s"
+                for r in con.execute(query,(kind,client_id)):
+                    files.append(dict(id=r[0],category=category,name=r[1],size=r[2],uploadedBy=r[3],createdAt=r[4].isoformat(),source=category,parentId=r[5]))
+    return sorted(files,key=lambda x:(x['createdAt'],x['id']),reverse=True)
+
+
+@app.get('/api/orders/{order_id}/invoices/{invoice_id}/file')
+def download_order_invoice_file(order_id: str, invoice_id: str, authorization: str | None = Header(default=None)):
+    user=auth(authorization)
+    require_sector(user,'commercial','office')
+    with db() as con:
+        check_order_scope(con,user,order_id)
+        row=con.execute('SELECT filename,content FROM order_invoices WHERE id=%s AND order_id=%s',(invoice_id,order_id)).fetchone()
+    if not row: raise HTTPException(404,'Nota fiscal não encontrada')
+    safe_name=''.join(c if (c.isascii() and c.isalnum()) or c in ' ._-()' else '_' for c in row[0])
+    return Response(content=bytes(row[1]),media_type='application/xml',headers={'Content-Disposition':f'attachment; filename="{safe_name}"','X-Content-Type-Options':'nosniff','Cache-Control':'no-store'})
+
+
 @app.get('/api/clients/{client_id}/documents')
 def list_documentos_cliente(client_id: str, authorization: str | None = Header(default=None)):
     user=auth(authorization)
