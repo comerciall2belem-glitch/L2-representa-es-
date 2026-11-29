@@ -23,7 +23,7 @@ window.L2Modern=(()=>{
   whatsapp:['Chat e tabelas','Compartilhar informações comerciais','chat'],
   operations:['Acompanhar pedidos','Faturamento, entrega e pós-venda','columns'],
   estoque:['Consultar estoque','Disponibilidade e reposição','shop'],
-  office:['Demandas do escritório','Responsáveis, prazos e entregas','columns'],
+  office:['Central de tarefas','Pendências, responsáveis e prazos','columns'],
   crescimento:['Resultados de vendas','Faturamento, positivação e desempenho','grid'],
   gestao:['Metas comerciais','Acompanhar objetivos e desvios','grid'],
   admin:['Equipe e acessos','Gerenciar usuários e permissões','users'],
