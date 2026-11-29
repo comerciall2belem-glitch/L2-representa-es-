@@ -12,16 +12,16 @@
   const routineReminders=(state.tasks||[]).filter(x=>!closed(x.status)&&routineReminder(x)&&(!x.clientId||ids.has(x.clientId)));
   for(const x of state.tasks||[])if(!routineReminder(x)&&!closed(x.status)&&(!x.clientId||ids.has(x.clientId)))add(x.sourceVisitId?'visit:'+x.sourceVisitId:x.sourceOpportunityId?'opportunity:'+x.sourceOpportunityId:'task:'+x.id,{...x,kind:'task',due:date(x.date),title:x.text});
   for(const x of state.visits||[])if(!(state.tasks||[]).some(t=>t.sourceVisitId===x.id&&closed(t.status))&&ids.has(x.clientId)&&x.next&&x.returnDate&&!closed(x.nextStatus))add('visit:'+x.id,{...x,kind:'visit',due:date(x.returnDate),title:x.next});
-  for(const x of state.opportunities||[])if(ids.has(x.clientId)&&x.stage!=='Perdido')add('opportunity:'+x.id,{...x,kind:'opportunity',due:date(x.followUp),title:x.next||'Retornar negociação '+x.brand});
+  for(const x of state.opportunities||[])if(ids.has(x.clientId)&&!closed(x.stage)&&!(state.tasks||[]).some(t=>t.sourceOpportunityId===x.id&&closed(t.status)&&t.date===x.followUp&&t.text===(x.next||'Retornar negociação '+x.brand)))add('opportunity:'+x.id,{...x,kind:'opportunity',due:date(x.followUp),title:x.next||'Retornar negociação '+x.brand});
   const attendedVisits=(state.visits||[]).filter(attendedVisit);
   for(const x of state.routes||[])if(ids.has(x.clientId)&&!closed(x.status)&&x.status!=='Cliente ausente'&&!attendedVisits.some(v=>
    v.clientId===x.clientId&&(v.routeId?v.routeId===x.id:v.date===x.date)
   ))add('route:'+x.id,{...x,kind:'route',due:date(x.date),title:x.objective||'Atendimento agendado'});
   for(const collection of ['officeActions','officeCommercial','officeAdministrative'])for(const x of state[collection]||[])if(!closed(x.Status)&&!(/financeiro/i.test(x['Área']||'')))add(collection+':'+x.id,{...x,kind:'office',collection,due:date(x.Prazo||x['Data retorno']),title:x['Demanda ou problema']||x['Próxima ação']||x.Demanda||x.Atividade||'Pendência do escritório',user:x.Responsável});
-  for(const x of state.fulfillments||[])if(!['Entregue','Pós-venda concluído'].includes(x.stage)&&(!x.clientId||ids.has(x.clientId)))add('fulfillment:'+x.id,{...x,kind:'fulfillment',due:date(x.due),title:'Pedido · '+(x.stage||'Conferência'),user:x.owner});
+  for(const x of state.fulfillments||[])if(!['Entregue','Pós-venda concluído'].includes(x.stage)&&!(state.orders||[]).some(o=>o.id===x.orderId&&o.status==='Cancelado')&&(!x.clientId||ids.has(x.clientId)))add('fulfillment:'+x.id,{...x,kind:'fulfillment',due:date(x.due),title:'Pedido · '+(x.stage||'Conferência'),user:x.owner});
   const rows=[...pending.values()].sort((a,b)=>(a.due||'9999').localeCompare(b.due||'9999'));
   const clients=state.clients.map(c=>{
-   const orders=(state.orders||[]).filter(o=>o.clientId===c.id&&['Confirmado','Faturado'].includes(o.status)&&o.date<=day).sort((a,b)=>a.date.localeCompare(b.date));
+   const orders=(state.orders||[]).filter(o=>o.clientId===c.id&&['Confirmado','Faturado','Entregue'].includes(o.status)&&o.date<=day).sort((a,b)=>a.date.localeCompare(b.date));
    const dates=[...new Set(orders.map(o=>o.date))],gaps=dates.slice(1).map((d,i)=>dayNumber(d)-dayNumber(dates[i])).filter(n=>n>0).sort((a,b)=>a-b);
    const cadence=gaps.length>=2?gaps.length%2?gaps[Math.floor(gaps.length/2)]:(gaps[gaps.length/2-1]+gaps[gaps.length/2])/2:null;
    const last=dates.at(-1),reorderDate=cadence!==null?new Date((dayNumber(last)+Math.round(cadence))*86400000).toISOString().slice(0,10):null;
@@ -35,7 +35,7 @@
  function targets(state,day,user,all,brandTotals,seller){
   const month=day.slice(0,7),days=businessDays(month),weekday=new Date(day+'T12:00:00Z').getUTCDay(),monday=dayNumber(day)-(weekday===0?6:weekday-1),week=days.filter(d=>dayNumber(d)>=monday&&dayNumber(d)<monday+7);
   return (root.L2Goals?root.L2Goals.expandGoals(state.goals||[]):(state.goals||[])).filter(g=>g.month===month&&(all||g.user===user||g.user==='Equipe')).map(g=>{
-   const orders=(state.orders||[]).filter(o=>['Confirmado','Faturado'].includes(o.status)&&o.date<=day&&(g.user==='Equipe'||seller(o)===g.user));
+   const orders=(state.orders||[]).filter(o=>['Confirmado','Faturado','Entregue'].includes(o.status)&&o.date<=day&&(g.user==='Equipe'||seller(o)===g.user));
    const sum=dates=>orders.filter(o=>dates.includes(o.date)).reduce((n,o)=>n+(g.brand?(brandTotals(o).get(g.brand)||0)/100:Number(o.amount||0)),0);
    const planned=(state.routes||[]).filter(r=>r.date===day&&(g.user==='Equipe'||r.user===g.user)&&(!g.brand||r.brand===g.brand||String(state.clients.find(c=>c.id===r.clientId)?.brands||'').split(/[,;|]/).map(b=>b.trim()).includes(g.brand))).length;
    const period=g.workDates&&root.L2Goals?root.L2Goals.periodGoal(g,day,new Date(monday*864e5).toISOString().slice(0,10),new Date((monday+6)*864e5).toISOString().slice(0,10)):null;
@@ -46,7 +46,7 @@
  function filterPending(rows,day,filter='all',owner=''){const visible=rows.filter(x=>(!owner||(x.owner||x.user||'Não definido')===owner)&&(filter==='all'||filter==='action'&&x.due&&x.due<=day||filter==='overdue'&&x.due&&x.due<day||filter==='today'&&x.due===day||filter==='future'&&x.due>day||filter==='undated'&&!x.due));return filter==='action'?visible.sort((a,b)=>b.due.localeCompare(a.due)):visible;}
  function dailyPriorities(rows,clients,day,owner){
   const byId=new Map(clients.map(c=>[c.id,c]));
-  const score=row=>(row.due===day?4:0)+(row.kind==='fulfillment'||row.kind==='opportunity'?2:0)+(String(byId.get(row.clientId)?.abc||'').trim().toUpperCase()==='A'?1:0);
+  const score=row=>(row.due===day?4:0)+(row.kind==='fulfillment'||row.kind==='opportunity'?2:0)+(String(byId.get(row.clientId)?.classification||byId.get(row.clientId)?.abc||'').trim().toUpperCase()==='A'?1:0);
   return filterPending(rows,day,'action',owner)
    .sort((a,b)=>score(b)-score(a)||b.due.localeCompare(a.due))
    .slice(0,5);
