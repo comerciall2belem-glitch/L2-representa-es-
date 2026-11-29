@@ -5,10 +5,12 @@
  const date=x=>{if(typeof x!=='string')return '';const d=x.trim().slice(0,10);if(!/^\d{4}-\d{2}-\d{2}$/.test(d))return '';const parsed=new Date(d+'T12:00:00Z');return Number.isFinite(parsed.getTime())&&parsed.toISOString().slice(0,10)===d?d:'';};
  const dayNumber=x=>Date.parse(date(x)+'T12:00:00Z')/86400000;
  const businessDays=month=>{const result=[];const [y,m]=month.split('-').map(Number);for(let d=1;d<=31;d++){const x=new Date(Date.UTC(y,m-1,d,12));if(x.getUTCMonth()!==m-1)break;if(x.getUTCDay()>0&&x.getUTCDay()<6)result.push(x.toISOString().slice(0,10));}return result;};
+ const routineReminder=x=>x.source==='MCR'&&x.text==='Contato de acompanhamento'&&(!x.priority||x.priority==='Normal')&&!x.sourceVisitId&&!x.sourceOpportunityId;
  function overview(state,day){
   const ids=new Set(state.clients.map(c=>c.id)),pending=new Map(),events=[];
   const add=(key,x)=>{if(!pending.has(key))pending.set(key,x)};
-  for(const x of state.tasks||[])if(!closed(x.status)&&(!x.clientId||ids.has(x.clientId)))add(x.sourceVisitId?'visit:'+x.sourceVisitId:x.sourceOpportunityId?'opportunity:'+x.sourceOpportunityId:'task:'+x.id,{...x,kind:'task',due:date(x.date),title:x.text});
+  const routineReminders=(state.tasks||[]).filter(x=>!closed(x.status)&&routineReminder(x)&&(!x.clientId||ids.has(x.clientId)));
+  for(const x of state.tasks||[])if(!routineReminder(x)&&!closed(x.status)&&(!x.clientId||ids.has(x.clientId)))add(x.sourceVisitId?'visit:'+x.sourceVisitId:x.sourceOpportunityId?'opportunity:'+x.sourceOpportunityId:'task:'+x.id,{...x,kind:'task',due:date(x.date),title:x.text});
   for(const x of state.visits||[])if(!(state.tasks||[]).some(t=>t.sourceVisitId===x.id&&closed(t.status))&&ids.has(x.clientId)&&x.next&&x.returnDate&&!closed(x.nextStatus))add('visit:'+x.id,{...x,kind:'visit',due:date(x.returnDate),title:x.next});
   for(const x of state.opportunities||[])if(ids.has(x.clientId)&&x.stage!=='Perdido')add('opportunity:'+x.id,{...x,kind:'opportunity',due:date(x.followUp),title:x.next||'Retornar negociação '+x.brand});
   const attendedVisits=(state.visits||[]).filter(attendedVisit);
@@ -28,7 +30,7 @@
    const open=(state.opportunities||[]).filter(o=>o.clientId===c.id&&!closed(o.stage)),amount=open.reduce((n,o)=>n+Number(o.amount||0),0);
    return {client:c,attended,cadence,reorderDate,ticket,potential:open.length?amount:reorderDate&&reorderDate<=day?ticket:null,basis:open.length?'Oportunidades abertas':reorderDate&&reorderDate<=day?'Ticket histórico · recompra prevista':'Sem base suficiente'};
   });
-  return {pending:rows,overdue:rows.filter(x=>x.due&&x.due<day).length,withoutService:clients.filter(x=>!x.attended),reorders:clients.filter(x=>x.reorderDate&&x.reorderDate<=day),clients,potential:clients.reduce((n,x)=>n+(x.potential||0),0),unknownPotential:clients.filter(x=>x.potential===null).length};
+  return {routineReminders,pending:rows,overdue:rows.filter(x=>x.due&&x.due<day).length,withoutService:clients.filter(x=>!x.attended),reorders:clients.filter(x=>x.reorderDate&&x.reorderDate<=day),clients,potential:clients.reduce((n,x)=>n+(x.potential||0),0),unknownPotential:clients.filter(x=>x.potential===null).length};
  }
  function targets(state,day,user,all,brandTotals,seller){
   const month=day.slice(0,7),days=businessDays(month),weekday=new Date(day+'T12:00:00Z').getUTCDay(),monday=dayNumber(day)-(weekday===0?6:weekday-1),week=days.filter(d=>dayNumber(d)>=monday&&dayNumber(d)<monday+7);
@@ -62,6 +64,6 @@
   const open=opportunities.filter(o=>!o.orderId&&rates[o.stage]),eligible=open.filter(o=>rates[o.stage].rate!==null);
   return {rates,open,eligible,unknown:open.length-eligible.length,expected:eligible.reduce((n,o)=>n+Math.round(Number(o.amount||0)*100*rates[o.stage].rate),0)/100};
  }
- root.CRMOperations={historicalForecast,attendedVisit,overview,targets,businessDays,closed,filterPending,dailyPriorities};
+ root.CRMOperations={routineReminder,historicalForecast,attendedVisit,overview,targets,businessDays,closed,filterPending,dailyPriorities};
  if(typeof module!=='undefined')module.exports=root.CRMOperations;
 })(typeof window==='undefined'?globalThis:window);
