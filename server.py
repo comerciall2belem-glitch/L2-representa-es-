@@ -438,6 +438,10 @@ async def lifespan(app):
     if commercial_planning.enabled():
         from commercial_homologation import seed as seed_commercial_homologation
         seed_commercial_homologation(db,password_hash)
+    # Executed only on the dedicated PR108 staging service, before accepting traffic.
+    if os.getenv('RENDER_SERVICE_ID') == 'srv-dc5n3jk9v7es73b7bc90':
+        from pr108_smoke import run
+        run(db, PASSWORDS, Login, login, auth, logout, PasswordChange, change_password, self_test)
     commercial_worker = asyncio.create_task(commercial_planning.worker())
     strategic_worker = asyncio.create_task(strategic_crm.worker())
     drive_worker = asyncio.create_task(drive_backup.worker())
