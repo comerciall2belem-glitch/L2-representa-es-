@@ -512,6 +512,68 @@ def scoped_rows(con, kind, user):
         return [row[0] for row in con.execute("SELECT payload FROM entities WHERE kind='office_finance' ORDER BY updated_at,id") if row[0].get('clientId') in client_ids]
     return [row[0] for row in con.execute('SELECT payload FROM entities WHERE kind=%s ORDER BY updated_at,id',(kind,))]
 
+class CRMContact(BaseModel):
+    id: str
+    name: str
+    role: str
+    phone: str = ''
+    email: str = ''
+
+def crm_opportunity_scope(con,user,opportunity_id):
+    require_sector(user,'commercial','office')
+    row=con.execute("SELECT payload FROM entities WHERE kind='opportunity' AND id=%s",(opportunity_id,)).fetchone()
+    if not row: raise HTTPException(404,'Oportunidade não encontrada')
+    obj=row[0]
+    check_client_scope(con,user,obj.get('clientId'))
+    if is_seller(con,user) and obj.get('owner')!=user:
+        raise HTTPException(403,'Oportunidade fora da sua responsabilidade')
+    return obj
+
+@app.get('/api/crm/opportunities/{opportunity_id}/contacts')
+def crm_contacts_list(opportunity_id:str,authorization:str|None=Header(default=None)):
+    user=auth(authorization)
+    with db() as con:
+        obj=crm_opportunity_scope(con,user,opportunity_id)
+        client=con.execute("SELECT payload FROM entities WHERE kind='client' AND id=%s",(obj['clientId'],)).fetchone()
+        if not client: raise HTTPException(404,'Cliente não encontrado')
+        return client[0].get('crmContacts',[])
+
+@app.put('/api/crm/opportunities/{opportunity_id}/contacts/{contact_id}')
+def crm_contact_save(opportunity_id:str,contact_id:str,data:CRMContact,authorization:str|None=Header(default=None)):
+    user=auth(authorization)
+    contact=data.model_dump()
+    if contact_id!=data.id or not re.fullmatch(r'[A-Za-z0-9_.-]{1,128}',contact_id):
+        raise HTTPException(400,'Identificação inválida')
+    contact={k:v.strip() for k,v in contact.items()}
+    if not 1<=len(contact['name'])<=120 or contact['role'] not in ('Decisor','Técnico','Financeiro','Comprador','Outro') or len(contact['phone'])>40 or len(contact['email'])>180 or (contact['email'] and not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+',contact['email'])):
+        raise HTTPException(400,'Dados de contato inválidos')
+    with db() as con:
+        con.execute('SELECT pg_advisory_xact_lock(%s)',(8239020,))
+        obj=crm_opportunity_scope(con,user,opportunity_id)
+        row=con.execute("SELECT payload FROM entities WHERE kind='client' AND id=%s FOR UPDATE",(obj['clientId'],)).fetchone()
+        if not row: raise HTTPException(404,'Cliente não encontrado')
+        client=row[0]
+        contacts=[x for x in client.get('crmContacts',[]) if x.get('id')!=contact_id]
+        if len(contacts)>=50: raise HTTPException(400,'Limite de 50 contatos por empresa')
+        contacts.append(contact)
+        client['crmContacts']=contacts
+        con.execute("UPDATE entities SET payload=%s,updated_at=now() WHERE kind='client' AND id=%s",(Jsonb(client),obj['clientId']))
+        return contacts
+
+@app.delete('/api/crm/opportunities/{opportunity_id}/contacts/{contact_id}')
+def crm_contact_delete(opportunity_id:str,contact_id:str,authorization:str|None=Header(default=None)):
+    user=auth(authorization)
+    with db() as con:
+        con.execute('SELECT pg_advisory_xact_lock(%s)',(8239020,))
+        obj=crm_opportunity_scope(con,user,opportunity_id)
+        row=con.execute("SELECT payload FROM entities WHERE kind='client' AND id=%s FOR UPDATE",(obj['clientId'],)).fetchone()
+        if not row: raise HTTPException(404,'Cliente não encontrado')
+        client=row[0]
+        contacts=[x for x in client.get('crmContacts',[]) if x.get('id')!=contact_id]
+        client['crmContacts']=contacts
+        con.execute("UPDATE entities SET payload=%s,updated_at=now() WHERE kind='client' AND id=%s",(Jsonb(client),obj['clientId']))
+        return contacts
+
 @app.get('/api/global-search')
 def global_search(q: str = '', authorization: str | None = Header(default=None)):
     user = auth(authorization)
@@ -1101,7 +1163,10 @@ def sync(data: Sync, authorization: str | None = Header(default=None)):
                     for derived in ('tdc','mcr','mcrConsent','fieldTemperature'):
                         obj.pop(derived,None)
                         if previous_client and derived in previous_client[0]: obj[derived]=previous_client[0][derived]
-                    if previous_client: check_client_scope(con,user,entity_id)
+                    obj.pop('crmContacts',None)
+                    if previous_client:
+                        if 'crmContacts' in previous_client[0]: obj['crmContacts']=previous_client[0]['crmContacts']
+                        check_client_scope(con,user,entity_id)
                 elif target_kind in ('order','visit','task','route','opportunity','interaction','fulfillment','lead','settlement','office_finance'):
                     previous_entity=con.execute('SELECT payload FROM entities WHERE kind=%s AND id=%s',(target_kind,entity_id)).fetchone()
                     if previous_entity and previous_entity[0].get('clientId'):
