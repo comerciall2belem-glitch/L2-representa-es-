@@ -1,0 +1,32 @@
+services:
+  - type: web
+    name: l2-one-pr108-homologacao
+    runtime: python
+    plan: free
+    branch: homologacao/pr108-gestao-enxuta
+    autoDeployTrigger: off
+    buildCommand: pip install -r requirements.txt
+    startCommand: >-
+      python -c "import os; from staging_guard import validate_database_target; assert os.environ['L2_EXPECTED_DATABASE'] == 'l2_one_pr108'; validate_database_target(os.environ['DATABASE_URL'], 'l2_one_pr108')" && uvicorn server:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: l2-one-pr108-db
+          property: connectionString
+      - key: L2_EXPECTED_DATABASE
+        value: l2_one_pr108
+      - key: L2_PASSWORD_1
+        sync: false
+      - key: L2_PASSWORD_2
+        sync: false
+      - key: L2_PASSWORD_3
+        sync: false
+      - key: L2_PASSWORD_4
+        sync: false
+databases:
+  - name: l2-one-pr108-db
+    plan: free
+    databaseName: l2_one_pr108
+    user: l2_one_pr108
+    ipAllowList: []
