@@ -217,3 +217,6 @@
 .l2-modern #tabs .l2-sidebar-footer { padding: 8px 0 0; }
 .l2-modern #tabs .l2-sidebar-footer button { margin-top: 0; }
 .l2-modern #tabs .l2-sidebar-footer small { margin: 6px 11px; padding: 0; background: none; color: #c1d3d6; }
+
+/* Navigation labels explain the task without changing module permissions. */
+.l2-nav-copy{display:grid;gap:3px;min-width:0}.l2-nav-copy strong{font-size:13px;font-weight:600;line-height:1.2}.l2-nav-copy small{font-size:11px;line-height:1.3;color:#b9cdcf;font-weight:400}.l2-modern #tabs .l2-sidebar-links button{align-items:flex-start;padding:9px 8px;gap:9px}.l2-modern #tabs .l2-sidebar-links button svg{width:17px;height:17px;margin-top:2px;color:#dec48e}.l2-modern #tabs button[aria-current=page] .l2-nav-copy small{color:#edf4f4}
