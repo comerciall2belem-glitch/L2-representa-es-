@@ -1129,6 +1129,30 @@ def sync(data: Sync, authorization: str | None = Header(default=None)):
         con.execute('SELECT pg_advisory_xact_lock(%s)',(8239020,))
         account=con.execute('SELECT role,sectors FROM app_users WHERE username=%s AND active',(user,)).fetchone()
         permissions=effective_sectors(user,account[0],account[1]) if account else set()
+        # Materialize only the current occurrence, using one stable ID per person and routine.
+        # Generic deliverables avoid exposing financial details to unauthorized profiles.
+        if {'office','commercial','management','finance'} & permissions:
+            now_local=datetime.now(TZ)
+            day=now_local.date()
+            from datetime import timedelta
+            next_day=day+timedelta(days=1)
+            while next_day.weekday()>=5:
+                next_day+=timedelta(days=1)
+            rules={
+                'Diário — 09h':(day.weekday()<6,'09:00','Validar agenda e prioridades do dia'),
+                'Diário — 18h':(day.weekday()<6,'18:00','Revisar pendências e próximas ações'),
+                'Sexta — 17h':(day.weekday()==4,'17:00','Preparar plano da próxima semana'),
+                'Último dia útil':(day.weekday()<5 and next_day.month!=day.month,'17:00','Revisar fechamento do mês e decisões')
+            }
+            for (ritual,) in con.execute("SELECT payload FROM entities WHERE kind='office_ritual'"):
+                moment=ritual.get('Momento')
+                if moment not in rules or ritual.get('Status') in ('Inativo','Cancelado','Cancelada'):continue
+                enabled,hour,title=rules[moment]
+                members={x.strip() for x in str(ritual.get('Responsáveis') or '').split('+')}
+                if not enabled or ('Todos' not in members and user not in members and not (user=='Ana Paula' and 'Ana' in members)):continue
+                task_id='ritual-'+hashlib.sha256((str(ritual.get('id'))+'|'+day.isoformat()+'|'+user).encode()).hexdigest()
+                item={'id':task_id,'text':title,'user':user,'clientId':'','date':day.isoformat(),'time':hour,'status':'Aberta','priority':'Normal','source':'office_ritual','type':'Lembrete'}
+                con.execute("INSERT INTO entities(kind,id,payload) VALUES('task',%s,%s) ON CONFLICT(kind,id) DO NOTHING",(task_id,Jsonb(item)))
         # Catalog dependencies must exist before prices and orders, even in offline queues.
         changed=False
         priority={'industry':0,'price_table':1,'client':2,'price':3}
