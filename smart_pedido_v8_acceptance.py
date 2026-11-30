@@ -2,7 +2,8 @@
 from uuid import uuid4
 
 from fastapi import HTTPException
-from psycopg import errors
+from psycopg import errors, sql
+from psycopg.types.json import Jsonb
 
 import cpq
 import smart_pedido_v8 as smart
@@ -13,14 +14,13 @@ def main():
     with server.db() as con:
         smart.guard(con, official=False)
         cpq.lock(con)
-        seller = con.execute(
-            "SELECT username FROM app_users WHERE active AND role='Vendedor' "
-            "AND username NOT IN ('Euler','Laís') ORDER BY username LIMIT 1"
-        ).fetchone()
-        if not seller:
-            raise RuntimeError('Smart v8 acceptance: vendedor de homologação ausente')
-        user = seller[0]
         label = 'QA-SMART-' + uuid4().hex
+        user = label + '-VENDEDOR'
+        con.execute(
+            "INSERT INTO app_users(username,password_hash,role,sectors,active) "
+            "VALUES(%s,%s,'Vendedor',%s,true)",
+            (user, server.password_hash(uuid4().hex), Jsonb(['commercial'])),
+        )
         table = label + '|PA'
         client_id = label + '-CLIENTE'
         cpq.put(con, 'client', {'id': client_id, 'name': label, 'owner': user,
@@ -82,9 +82,28 @@ def main():
             except (errors.ObjectNotInPrerequisiteState, errors.InsufficientPrivilege):
                 continue
             raise AssertionError('Smart v8 acceptance: auditoria permitiu mutação')
+        failed = data.model_copy(update={'requestId': uuid4()})
+        failed_id = 'smart-v8-' + str(failed.requestId)
+
+        def persist_before_audit_failure(order):
+            persist(order)
+            assert cpq.get(con, 'order', failed_id)['id'] == failed_id
+
+        try:
+            with con.transaction():
+                con.execute(sql.SQL(
+                    'ALTER TABLE smart_pedido_auditoria ADD CONSTRAINT smart_qa_reject '
+                    'CHECK (pedido_oficial_id <> {}) NOT VALID'
+                ).format(sql.Literal(failed_id)))
+                smart.record(con, user, failed, persist_before_audit_failure)
+        except errors.CheckViolation as exc:
+            assert exc.diag.constraint_name == 'smart_qa_reject'
+        else:
+            raise AssertionError('Smart v8 acceptance: falha de auditoria não ocorreu')
+        assert con.execute("SELECT 1 FROM entities WHERE kind='order' AND id=%s", (failed_id,)).fetchone() is None
         con.rollback()
     with server.db() as check:
         assert check.execute("SELECT 1 FROM entities WHERE kind='order' AND id=%s", (identifier,)).fetchone() is None
         assert check.execute('SELECT 1 FROM smart_pedido_auditoria WHERE pedido_oficial_id=%s',
                              (identifier,)).fetchone() is None
-    print('Smart v8 QA: banco, carteira, unidade, revisão, pedido, HMAC, repetição, imutabilidade e rollback aprovados', flush=True)
+    print('Smart v8 QA: banco, carteira, unidade, revisão, pedido, HMAC, repetição, imutabilidade e rollback por falha de auditoria aprovados', flush=True)
