@@ -33,11 +33,17 @@ class Confirmation(cpq.Strict):
     review: str = Field(pattern='^[0-9a-f]{64}$')
 
 
-def enabled():
+def available():
     return (
         os.getenv('ENVIRONMENT') == 'homologacao'
         and os.getenv('RENDER_GIT_BRANCH') == EXPECTED_BRANCH
         and os.getenv('L2_EXPECTED_DATABASE') == EXPECTED_DB
+    )
+
+
+def enabled():
+    return (
+        available()
         and os.getenv('SMART_PEDIDO_OFICIAL_ATIVO') == 'true'
         and os.getenv('L2_SMART_CONTRACT_VALIDATED') == 'true'
         and os.getenv('L2_AUDIT_KEY_VERSION') == 'v1-homolog'
@@ -45,8 +51,8 @@ def enabled():
     )
 
 
-def guard(con):
-    if not enabled():
+def guard(con, *, official=True):
+    if not (enabled() if official else available()):
         raise HTTPException(404, 'Smart Pedido indisponível')
     if con.execute('SELECT current_database(), current_user').fetchone() != (EXPECTED_DB, EXPECTED_USER):
         raise HTTPException(503, 'Ambiente Smart Pedido incompatível')

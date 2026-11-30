@@ -37,22 +37,23 @@ window.L2SmartPedido = (() => {
         const form = document.getElementById('orderForm');
         if (tab !== 'pedidos' || !s.token || !form) return;
         const token = s.token;
-        const {active} = await request('status').catch(() => ({active: false}));
+        const {active, official} = await request('status').catch(() => ({active: false}));
         if (!active || s.token !== token || !form.isConnected || document.getElementById('smartPedidoButton')) return;
         const button = document.createElement('button');
         button.id = 'smartPedidoButton';
         button.type = 'button';
         button.textContent = 'Smart Pedido';
-        button.addEventListener('click', open);
+        button.addEventListener('click', () => open(official));
         form.before(button);
     }
 
-    function open() {
+    function open(official) {
         const dialog = document.createElement('dialog');
         dialog.className = 'l2-dialog';
         dialog.setAttribute('aria-labelledby', 'smartPedidoTitle');
         dialog.innerHTML = `
             <h3 id="smartPedidoTitle">Smart Pedido</h3>
+            ${official ? '' : '<p>Modo de revisão. A gravação oficial está desativada.</p>'}
             <label>Cliente<select name="customer"></select></label>
             <div class="row">
                 <label>Tabela<select name="table"></select></label>
@@ -222,7 +223,10 @@ window.L2SmartPedido = (() => {
                 review.innerHTML = `<h4>Confira antes de confirmar</h4><ul>
                     ${order.items.map(i => `<li>${esc(i.brand)} · ${esc(i.sku)} · ${i.quantity} · ${money(i.unitPrice)} por unidade · ${money(i.subtotal)}</li>`).join('')}
                     </ul><p>${Object.entries(order.policies).map(([brand, p]) => esc(brand + ' · ' + p.freight + ' · ' + p.paymentTerms + ' dias')).join('<br>')}</p>
-                    <p>Total <strong>${money(order.amount)}</strong></p><button type="button">Confirmar pedido oficial</button>`;
+                    <p>Total <strong>${money(order.amount)}</strong></p>
+                    ${signature ? '<button type="button">Confirmar pedido oficial</button>' : ''}`;
+                status.textContent = '';
+                if (!signature) return;
                 const button = review.querySelector('button');
                 button.onclick = async () => {
                     const controls = Array.from(dialog.querySelectorAll('button:not(:disabled), input:not(:disabled), select:not(:disabled)'));

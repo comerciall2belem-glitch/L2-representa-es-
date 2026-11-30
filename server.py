@@ -1134,14 +1134,18 @@ def sync(data: Sync, authorization: str | None = Header(default=None)):
 @app.get('/api/smart-pedido/status')
 def smart_pedido_status(authorization: str | None = Header(default=None)):
     user = auth(authorization)
+    if not smart_pedido_v8.available():
+        return {'active': False, 'official': False}
+    require_sector(user, 'commercial')
     with db() as con:
-        return {'active': smart_pedido_v8.enabled() and is_seller(con, user)}
+        smart_pedido_v8.guard(con, official=False)
+        return {'active': True, 'official': smart_pedido_v8.enabled() and is_seller(con, user)}
 
 
-def smart_pedido_access(con, user, client_id):
-    smart_pedido_v8.guard(con)
+def smart_pedido_access(con, user, client_id, *, official=True):
+    smart_pedido_v8.guard(con, official=official)
     cpq.lock(con)
-    if not is_seller(con, user):
+    if official and not is_seller(con, user):
         raise HTTPException(403, 'Acesso restrito ao vendedor')
     check_client_scope(con, user, client_id)
 
@@ -1150,21 +1154,21 @@ def smart_pedido_access(con, user, client_id):
 def smart_pedido_photo(clientId: str = Form(...), photo: UploadFile = File(...),
                        authorization: str | None = Header(default=None)):
     user = auth(authorization)
+    require_sector(user, 'commercial')
     with db() as con:
-        smart_pedido_v8.guard(con)
-        if not is_seller(con, user):
-            raise HTTPException(403, 'Acesso restrito ao vendedor')
-        check_client_scope(con, user, clientId)
+        smart_pedido_access(con, user, clientId, official=False)
     return {'lines': smart_pedido_v8.read_photo(photo)}
 
 
 @app.post('/api/smart-pedido/revisar')
 def smart_pedido_review(data: smart_pedido_v8.Draft, authorization: str | None = Header(default=None)):
     user = auth(authorization)
+    require_sector(user, 'commercial')
     with db() as con:
-        smart_pedido_access(con, user, data.clientId)
+        smart_pedido_access(con, user, data.clientId, official=False)
         result = smart_pedido_v8.calculate(con, user, data)
-        return {'order': result, 'review': smart_pedido_v8.sign('review', result)}
+        official = smart_pedido_v8.enabled() and is_seller(con, user)
+        return {'order': result, 'review': smart_pedido_v8.sign('review', result) if official else None}
 
 
 @app.post('/api/smart-pedido/confirmar')
