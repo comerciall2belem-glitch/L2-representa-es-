@@ -32,6 +32,9 @@ def main():
         con.execute(Path(__file__).with_name("smart_pedido_v8_auditoria.sql").read_text(encoding="utf-8"))
         print("Smart v8: identidade do banco e migracao verificadas")
     print("Smart v8: commit da migracao confirmado")
+    if os.getenv("L2_SMART_ACCEPTANCE") == "true":
+        from smart_pedido_v8_acceptance import main as run_acceptance
+        run_acceptance()
 
 if __name__ == "__main__":
     main()
