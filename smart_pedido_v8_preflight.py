@@ -16,8 +16,13 @@ def main():
         raise RuntimeError("Banco esperado incorreto")
     if os.getenv("RENDER_GIT_BRANCH") != EXPECTED_BRANCH:
         raise RuntimeError("Branch nao autorizada")
-    if os.getenv("SMART_PEDIDO_OFICIAL_ATIVO", "").lower() != "false":
-        raise RuntimeError("Smart Pedido deve permanecer desativado")
+    flag = os.getenv("SMART_PEDIDO_OFICIAL_ATIVO")
+    if flag not in ("false", "true"):
+        raise RuntimeError("Flag Smart Pedido inválida")
+    if flag == "true":
+        from smart_pedido_v8 import enabled
+        if not enabled():
+            raise RuntimeError("Ativação Smart Pedido exige contrato validado e chave de homologação")
     url = os.environ["DATABASE_URL"]
     validate_database_target(url, EXPECTED_DB)
     with psycopg.connect(url) as con:

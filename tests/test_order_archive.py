@@ -9,8 +9,8 @@ from financial_visibility import hide_industry_commissions
 source=ast.parse(Path(__file__).resolve().parents[1].joinpath('server.py').read_text())
 function=next(n for n in source.body if isinstance(n,ast.FunctionDef) and n.name=='restore_archived_order')
 function.decorator_list=[]
-sync_function=next(n for n in source.body if isinstance(n,ast.FunctionDef) and n.name=='sync')
-sync_function.decorator_list=[]
+sync_functions=[n for n in source.body if isinstance(n,ast.FunctionDef) and n.name in ('sync','sync_on_connection')]
+for node in sync_functions: node.decorator_list=[]
 
 class HTTPException(Exception):
     def __init__(self,status_code,detail):
@@ -38,7 +38,7 @@ class FakeDB:
     def __exit__(self,*args):return False
 
 namespace={'strategic_crm':SimpleNamespace(event=lambda *a:None,refresh_client=lambda *a:None,changed=lambda *a:None),'hide_industry_commissions':hide_industry_commissions,'HTTPException':HTTPException,'Header':Header,'Jsonb':lambda x:x,'Sync':object,'FINANCE_USERS':{'Ana Paula','Euler','Laís'},'admin_access':lambda user:user in ('Ana Paula','Marlene')}
-exec(compile(ast.Module(body=[function,sync_function],type_ignores=[]),'<archive>','exec'),namespace)
+exec(compile(ast.Module(body=[function,*sync_functions],type_ignores=[]),'<archive>','exec'),namespace)
 
 class ArchiveCon(FakeCon):
     def execute(self,sql,params=None):

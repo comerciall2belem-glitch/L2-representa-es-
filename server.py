@@ -3,6 +3,7 @@ import monthly_goals
 import logging
 from pipeline_rules import validate_opportunity
 import cpq
+import smart_pedido_v8
 import global_search_server
 import next_staging_seed
 import commercial_planning
@@ -1129,7 +1130,58 @@ def sync(data: Sync, authorization: str | None = Header(default=None)):
         return sync_on_connection(con, data, user)
 
 
-def sync_on_connection(con, data: Sync, user: str):
+
+@app.get('/api/smart-pedido/status')
+def smart_pedido_status(authorization: str | None = Header(default=None)):
+    user = auth(authorization)
+    with db() as con:
+        return {'active': smart_pedido_v8.enabled() and is_seller(con, user)}
+
+
+def smart_pedido_access(con, user, client_id):
+    smart_pedido_v8.guard(con)
+    cpq.lock(con)
+    if not is_seller(con, user):
+        raise HTTPException(403, 'Acesso restrito ao vendedor')
+    check_client_scope(con, user, client_id)
+
+
+@app.post('/api/smart-pedido/foto')
+def smart_pedido_photo(clientId: str = Form(...), photo: UploadFile = File(...),
+                       authorization: str | None = Header(default=None)):
+    user = auth(authorization)
+    with db() as con:
+        smart_pedido_v8.guard(con)
+        if not is_seller(con, user):
+            raise HTTPException(403, 'Acesso restrito ao vendedor')
+        check_client_scope(con, user, clientId)
+    return {'lines': smart_pedido_v8.read_photo(photo)}
+
+
+@app.post('/api/smart-pedido/revisar')
+def smart_pedido_review(data: smart_pedido_v8.Draft, authorization: str | None = Header(default=None)):
+    user = auth(authorization)
+    with db() as con:
+        smart_pedido_access(con, user, data.clientId)
+        result = smart_pedido_v8.calculate(con, user, data)
+        return {'order': result, 'review': smart_pedido_v8.sign('review', result)}
+
+
+@app.post('/api/smart-pedido/confirmar')
+def smart_pedido_confirm(data: smart_pedido_v8.Confirmation, authorization: str | None = Header(default=None)):
+    user = auth(authorization)
+    with db() as con:
+        smart_pedido_access(con, user, data.draft.clientId)
+
+        def persist(order):
+            sync_on_connection(con, Sync(changes=[
+                Change(type='order', data=order, changeId=order['id'])
+            ]), user, smart_creation=True)
+
+        return smart_pedido_v8.record(con, user, data, persist)
+
+
+def sync_on_connection(con, data: Sync, user: str, *, smart_creation=False):
     """Internal native sync service. Caller owns authentication and transaction.
 
     Do not call this through HTTP or commit inside it. Smart Pedido must
@@ -1179,6 +1231,12 @@ def sync_on_connection(con, data: Sync, user: str):
                 if con.execute('SELECT 1 FROM applied_changes WHERE change_id=%s',(change.changeId,)).fetchone():
                     continue
                 target_kind=deletable.get(kind,kind)
+                if target_kind == 'order' and entity_id.startswith('smart-v8-'):
+                    if not smart_creation and not con.execute(
+                        "SELECT 1 FROM entities WHERE kind='order' AND id=%s", (entity_id,)
+                    ).fetchone():
+                        raise HTTPException(409, 'Pedido Smart deve ser criado pelo fluxo oficial')
+
                 if target_kind=='goal':
                     previous_goal=con.execute("SELECT payload FROM entities WHERE kind='goal' AND id=%s",(entity_id,)).fetchone()
                     if obj.get('sourcePlan') or '-member-' in entity_id:

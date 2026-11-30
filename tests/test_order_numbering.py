@@ -13,7 +13,7 @@ import cpq
 import monthly_goals
 
 tree=ast.parse(Path(__file__).resolve().parents[1].joinpath('server.py').read_text())
-functions=[node for node in tree.body if isinstance(node,ast.FunctionDef) and node.name in ('sync','next_order_number')]
+functions=[node for node in tree.body if isinstance(node,ast.FunctionDef) and node.name in ('sync','sync_on_connection','next_order_number')]
 for node in functions: node.decorator_list=[]
 
 class HTTPException(Exception):
