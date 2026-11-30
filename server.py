@@ -1126,6 +1126,17 @@ def prices_for_client(client_id: str, authorization: str | None = Header(default
 def sync(data: Sync, authorization: str | None = Header(default=None)):
     user = auth(authorization)
     with db() as con:
+        return sync_on_connection(con, data, user)
+
+
+def sync_on_connection(con, data: Sync, user: str):
+    """Internal native sync service. Caller owns authentication and transaction.
+
+    Do not call this through HTTP or commit inside it. Smart Pedido must
+    validate its signed review and permissions before invoking this service.
+    """
+    from contextlib import nullcontext
+    with nullcontext(con) as con:
         con.execute('SELECT pg_advisory_xact_lock(%s)',(8239020,))
         account=con.execute('SELECT role,sectors FROM app_users WHERE username=%s AND active',(user,)).fetchone()
         permissions=effective_sectors(user,account[0],account[1]) if account else set()
