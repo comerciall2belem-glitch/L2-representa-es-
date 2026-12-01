@@ -2,22 +2,22 @@
 window.L2Modern=(()=>{
  const paths={pin:'M20 10c0 5-8 11-8 11S4 15 4 10a8 8 0 1 1 16 0zM15 10a3 3 0 1 1-6 0 3 3 0 0 1 6 0',personplus:'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0M19 8v6M16 11h6',refresh:'M20 7v5h-5M4 17v-5h5M5 9a8 8 0 0 1 13-4l2 3M4 16l2 3a8 8 0 0 0 13-4',chevron:'M9 5l7 7-7 7',square:'M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1',checksquare:'M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1M7 12l3 3 7-7',grid:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',users:'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M16 3a4 4 0 0 1 0 8M22 21v-2a4 4 0 0 0-3-3.87',shop:'M3 9l2-6h14l2 6M3 9v12h18V9M9 21v-7h6v7M3 9h18',bag:'M5 7h14l2 14H3zM9 7V5a3 3 0 0 1 6 0v2',columns:'M3 3h18v18H3zM9 3v18M15 3v18',wallet:'M3 5h18v16H3zM15 11h6v5h-6z',chat:'M21 11a9 9 0 0 1-9 9H3l2-5a9 9 0 1 1 16-4z',bell:'M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4',menu:'M3 6h18M3 12h18M3 18h18',arrow:'M7 17L17 7M7 7h10v10'};
  const icon=key=>`<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[key]||paths.grid}"/></svg>`;
- const destinations=[['hoje','Hoje','grid'],['clientes','Clientes','users'],['rota','Rota','shop'],['pedidos','Pedidos','bag'],['registro','Atender','chat']];
+ const destinations=[['hoje','Hoje','grid'],['clientes','Clientes','users'],['crm','Funil','columns'],['pedidos','Pedidos','bag']];
  const sidebarGroups=[
-  {label:'Atividades comerciais',icon:'users',tabs:['clientes','crm','rota','registro','routine']},
-  {label:'Produção de vendas',icon:'bag',tabs:['pedidos','marcas','industries','whatsapp']},
+  {label:'Atividades comerciais',icon:'users',tabs:['rota','registro','routine']},
+  {label:'Produção de vendas',icon:'bag',tabs:['marcas','industries','whatsapp']},
   {label:'Operação e pós-venda',icon:'columns',tabs:['operations','estoque','office']},
   {label:'Resultados e equipe',icon:'grid',tabs:['crescimento','gestao','admin']},
   {label:'Financeiro',icon:'wallet',tabs:['finance','cash','personal']}
  ];
  const tabInfo={
   hoje:['Hoje','Prioridades e resultados do dia','grid'],
-  clientes:['Carteira de clientes','Consultar, cadastrar e acompanhar','users'],
-  crm:['Negociações e retornos','Funil, histórico e próximas ações','columns'],
+  clientes:['Clientes','Consultar, cadastrar e acompanhar','users'],
+  crm:['Funil','Funil, histórico e próximas ações','columns'],
   rota:['Planejar visitas','Organizar roteiro de atendimento','shop'],
   registro:['Registrar atendimento','Salvar contato, visita e resultado','chat'],
   routine:['Reativar clientes','Consultar alertas de recompra','bell'],
-  pedidos:['Pedidos e orçamentos','Criar, editar e consultar vendas','bag'],
+  pedidos:['Pedidos','Criar, editar e consultar vendas','bag'],
   marcas:['Produtos e preços','Consultar tabelas PA e AP','bag'],
   industries:['Indústrias representadas','Consultar marcas e condições','shop'],
   whatsapp:['Chat e tabelas','Compartilhar informações comerciais','chat'],
@@ -25,7 +25,7 @@ window.L2Modern=(()=>{
   estoque:['Consultar estoque','Disponibilidade e reposição','shop'],
   office:['Central de tarefas','Pendências, responsáveis e prazos','columns'],
   crescimento:['Resultados de vendas','Faturamento, positivação e desempenho','grid'],
-  gestao:['Metas comerciais','Acompanhar objetivos e desvios','grid'],
+  gestao:['Gestão e relatórios','Acompanhar objetivos e desvios','grid'],
   admin:['Equipe e acessos','Gerenciar usuários e permissões','users'],
   finance:['Receitas e despesas','Comissões, contas e resultado','wallet'],
   cash:['Caixa diário','Registrar entradas e saídas','wallet'],
@@ -57,10 +57,10 @@ window.L2Modern=(()=>{
   if(!button)return null;
   buttons.delete(id);
   button.type='button';
-  const info=tabInfo[id];if(info){button.innerHTML=icon(info[2])+'<span class="l2-nav-copy"><strong>'+info[0]+'</strong><small>'+info[1]+'</small></span>';button.setAttribute('aria-label',info[0]+' — '+info[1]);}
+  const info=tabInfo[id];if(info){button.innerHTML=icon(info[2])+'<span class="l2-nav-copy"><strong>'+info[0]+'</strong></span>';button.title=info[1];}
   return button;
  }
- const home=takeButton('hoje');
+ const primary=destinations.map(([id])=>takeButton(id)).filter(Boolean);
 
  const settings=takeButton('config');
  if(tab!==previousTab){
@@ -87,7 +87,7 @@ window.L2Modern=(()=>{
  const status=document.createElement('small');
  status.textContent=s.token?(navigator.onLine?'Conectado':'Offline · dados locais'):'Sessão desconectada';
  footer.append(status);
- root.replaceChildren(...[brand,home,groups,...buttons.values(),footer].filter(Boolean));
+ root.replaceChildren(...[brand,...primary,groups,...buttons.values(),footer].filter(Boolean));
  document.querySelectorAll('#tabs button').forEach(button=>button.addEventListener('click',closeMenu));
  };
  const nativeHome=renderSalesHome;
@@ -96,12 +96,11 @@ window.L2Modern=(()=>{
  const steps=[['Planejar roteiro',m.planned,8,'Organizar os clientes do dia','rota','pin'],['Registrar atendimentos',m.attended,8,'Contabilizar clientes atendidos','registro','users'],['Prospectar novas portas',m.prospects,3,'Cadastrar novos leads','crm','personplus'],['Resolver retornos',m.pending===0?1:0,1,'Tratar pendências e negociações','crm','refresh'],['Registrar vendas',m.sales,target>0?target:null,'Acompanhar pedidos e meta diária','pedidos','bag']];
  const allowed=steps.filter(x=>sectionAllowed(x[4])),complete=allowed.filter(x=>x[2]!==null&&x[1]>=x[2]).length;
  const action=(id,label)=>sectionAllowed(id)?'<button type="button" class="secondary" onclick="show(\''+id+'\')">'+label+'</button>':'';
- return `<section class="box l2-b2b-check l2-b2b-reference"><span class="eyebrow">L2 ONE · EXECUÇÃO B2B</span><h2>Hoje — Meu plano de vendas</h2><p class="l2-b2b-date">${esc(s.user)} · ${day.split('-').reverse().join('/')}</p>
- <div class="l2-b2b-targets"><div><span>Meta de atendimentos</span><strong>8 a 10</strong><small>Clientes por dia</small><b>${m.attended} realizados</b></div><div><span>Prospecção</span><strong>3</strong><small>Novas portas por dia</small><b>${m.prospects} cadastradas</b></div></div>
- <h3>Checklist diário</h3><p class="l2-b2b-progress">${complete} de ${allowed.length} etapas atingidas</p><progress value="${complete}" max="${allowed.length||1}" aria-label="Progresso do checklist"></progress>${allowed.map(([label,value,goal,detail,id,key])=>{const done=goal!==null&&value>=goal,amount=id==='pedidos'?money(value)+(goal===null?' / meta não cadastrada':' / '+money(goal)):label==='Resolver retornos'?(done?'Sem pendências':m.pending+' abertas'):value+' / '+goal;return `<article><button type="button" class="l2-b2b-row ${done?'is-done':''}" onclick="show('${id}')" aria-label="${label} · ${done?'Concluído':'Pendente'} · ${esc(amount)}"><span class="l2-b2b-state">${icon(done?'checksquare':'square')}</span><span class="l2-b2b-icon">${icon(key)}</span><span class="l2-b2b-copy"><strong>${label}</strong><small>${detail}</small><b>${amount}</b></span><span class="l2-b2b-arrow">${icon('chevron')}</span></button></article>`}).join('')}<p class="l2-b2b-foot">Conclusão automática pelos registros realizados. ${s.pending.length?s.pending.length+' registros aguardando sincronização.':''}</p></section>
+ return `<section class="box l2-b2b-check l2-b2b-reference"><h2>Hoje</h2><p class="l2-b2b-date">${esc(s.user)} · ${day.split('-').reverse().join('/')}</p>
+ <h3>Checklist diário</h3><p class="l2-b2b-progress">${complete} de ${allowed.length} etapas atingidas</p><progress value="${complete}" max="${allowed.length||1}" aria-label="Progresso do checklist"></progress>${allowed.map(([label,value,goal,detail,id,key])=>{const done=goal!==null&&value>=goal,amount=id==='pedidos'?money(value)+(goal===null?' / meta não cadastrada':' / '+money(goal)):label==='Resolver retornos'?(done?'Sem pendências':m.pending+' abertas'):value+' / '+goal;return `<article><button type="button" class="l2-b2b-row ${done?'is-done':''}" onclick="show('${id}')" aria-label="${label} · ${done?'Concluído':'Pendente'} · ${esc(amount)}"><span class="l2-b2b-state">${icon(done?'checksquare':'square')}</span><span class="l2-b2b-icon">${icon(key)}</span><span class="l2-b2b-copy"><strong>${label}</strong><b>${esc(amount)}</b></span><span class="l2-b2b-arrow">${icon('chevron')}</span></button></article>`}).join('')}<p class="l2-b2b-foot">Conclusão automática pelos registros realizados. ${s.pending.length?s.pending.length+' registros aguardando sincronização.':''}</p></section>
  ${sectionAllowed("routine")?todayPrioritiesPanel():""}
- <section class="box"><h3>Planejamento da semana · segunda a sábado</h3><p class="muted">Compare roteiro, clientes atendidos e vendas registradas. Cada linha corresponde a um dia.</p><div class="scroll"><table><thead><tr><th>Dia</th><th>Roteiro</th><th>Atendidos</th><th>Vendas</th></tr></thead><tbody>${m.week.map((x,i)=>`<tr><th>${['Seg','Ter','Qua','Qui','Sex','Sáb'][i]} · ${x.date.slice(8)}/${x.date.slice(5,7)}${x.date===day?' · Hoje':''}</th><td>${x.planned}</td><td>${x.attended}</td><td>${money(x.sales)}</td></tr>`).join('')}</tbody></table></div>${action('rota','Organizar roteiro semanal')} ${action('crescimento','Consultar resultados')}</section>
- <section class="box"><h3>Vendas de hoje</h3><div class="cards"><div class="card">Meta diária<strong>${target===null?'Não cadastrada':money(target)}</strong></div><div class="card">Vendas confirmadas e faturadas<strong>${money(m.sales)}</strong></div><div class="card">Falta para a meta<strong>${target===null?'—':money(Math.max(0,target-m.sales))}</strong></div></div><p class="muted">Meta individual cadastrada; valores de pedidos não representam comissão da L2.</p></section>
+ <details class="box"><summary>Planejamento da semana</summary><div class="scroll"><table><thead><tr><th>Dia</th><th>Roteiro</th><th>Atendidos</th><th>Vendas</th></tr></thead><tbody>${m.week.map((x,i)=>`<tr><th>${['Seg','Ter','Qua','Qui','Sex','Sáb'][i]} · ${x.date.slice(8)}/${x.date.slice(5,7)}${x.date===day?' · Hoje':''}</th><td>${x.planned}</td><td>${x.attended}</td><td>${money(x.sales)}</td></tr>`).join('')}</tbody></table></div>${action('rota','Organizar roteiro semanal')} ${action('crescimento','Consultar resultados')}</details>
+ <details class="box"><summary>Vendas de hoje</summary><div class="cards"><div class="card">Meta diária<strong>${target===null?'Não cadastrada':money(target)}</strong></div><div class="card">Vendas confirmadas e faturadas<strong>${money(m.sales)}</strong></div><div class="card">Falta para a meta<strong>${target===null?'—':money(Math.max(0,target-m.sales))}</strong></div></div><p class="muted">Meta individual cadastrada; valores de pedidos não representam comissão da L2.</p></details>
  <details class="box"><summary>Resultados do mês e ferramentas comerciais</summary>${charts(scope.orders,day)}${nativeHome()}</details>`;
  };
  function charts(orders,day){const month=day.slice(0,7),valid=orders.filter(o=>['Confirmado','Faturado','Entregue'].includes(o.status)&&o.date?.startsWith(month)&&o.date<=day),brands=new Map(),weeks=[0,0,0,0,0];for(const o of valid){for(const [brand,value] of L2Goals.orderAmounts(o))brands.set(brand,(brands.get(brand)||0)+value);weeks[Math.min(4,Math.floor((Number(o.date.slice(8))-1)/7))]+=Math.round(Number(o.amount||0)*100)}const top=[...brands].sort((a,b)=>b[1]-a[1]).slice(0,6),max=Math.max(1,...top.map(x=>x[1])),wm=Math.max(1,...weeks);return `<div class="l2-dashboard-grid"><section class="box"><h3>Vendas por indústria</h3><p class="muted">Confirmadas e faturadas no mês</p>${top.map(([name,value])=>`<div class="l2-brand-bar"><span>${esc(industryLabel(name))}</span><b>${money(value/100)}</b><progress max="${max}" value="${value}" aria-label="Vendas de ${esc(industryLabel(name))}"></progress></div>`).join('')||'<p class="muted">Sem vendas registradas neste mês.</p>'}</section><section class="box"><h3>Evolução do mês</h3><div class="l2-week-chart" role="img" aria-label="Vendas por semana: ${weeks.map((v,i)=>'semana '+(i+1)+': '+money(v/100)).join('; ')}">${weeks.map((v,i)=>`<div><b>${money(v/100)}</b><i style="height:${Math.max(2,v/wm*100)}px"></i><span>S${i+1}</span></div>`).join('')}</div></section><section class="box"><h3>Ticket médio</h3><strong class="l2-ticket">${valid.length?money(valid.reduce((n,o)=>n+Number(o.amount||0),0)/valid.length):'Sem pedidos'}</strong><p class="muted">${valid.length} pedidos confirmados ou faturados neste mês.</p><button class="secondary" onclick="show('crm')">Ver oportunidades</button><button class="secondary" onclick="show('routine')">Clientes parados</button></section></div>`;}
