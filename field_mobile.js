@@ -51,14 +51,81 @@ window.L2Field=(()=>{
    select.disabled=!tables.length;
   }catch(e){if(current()){select.replaceChildren(new Option('Lista indisponível',''));status.textContent=e.message;}}
  }
- function openTables(){if(!active()||!sectionAllowed('marcas'))return;document.getElementById('fieldTableDialog')?.remove();const d=document.createElement('dialog');d.id='fieldTableDialog';d.className='field-dialog';d.setAttribute('aria-label','Exportar tabela em PDF');d.innerHTML=`<h3>Tabela de preços em PDF</h3><p>Escolha o estado e a tabela da indústria.</p><label>Estado<select id="fieldTableUF"><option value="">Selecione</option><option value="PA">Pará</option><option value="AP">Amapá</option></select></label><label>Indústria e tabela<select id="fieldTableChoice" disabled><option value="">Selecione o estado primeiro</option></select></label><p id="fieldTableStatus" role="status"></p><div class="field-actions"><button id="fieldTableDownload">Exportar PDF</button><button id="fieldTableReload" type="button" class="secondary">Atualizar lista</button><button id="fieldTableClose" class="secondary">Fechar</button></div>`;
-  document.body.appendChild(d);d.querySelector('#fieldTableUF').onchange=()=>loadPDFTables(d);d.querySelector('#fieldTableReload').onclick=()=>loadPDFTables(d);d.querySelector('#fieldTableClose').onclick=()=>d.close();d.addEventListener('close',()=>d.remove(),{once:true});d.querySelector('#fieldTableDownload').onclick=()=>downloadTable(d);d.showModal();
+ function openTables(){
+  if(!s.token||s.mustChangePassword||!sectionAllowed('marcas'))return;
+  document.getElementById('fieldTableDialog')?.remove();
+  const d=document.createElement('dialog');
+  d.id='fieldTableDialog';
+  d.className='field-dialog';
+  d.setAttribute('aria-label','Tabela de preços em PDF');
+  d.innerHTML=`<h3>Tabela de preços em PDF</h3><label>Estado<select id="fieldTableUF"><option value="">Selecione</option><option value="PA">Pará</option><option value="AP">Amapá</option></select></label><label>Indústria e tabela<select id="fieldTableChoice" disabled><option value="">Selecione o estado primeiro</option></select></label><p id="fieldTableStatus" role="status"></p><div class="field-actions"><button type="button" id="fieldTableShare" hidden>Preparar envio</button><button type="button" id="fieldTableDownload">Baixar PDF</button><button type="button" id="fieldTableReload" class="secondary">Atualizar lista</button><button type="button" id="fieldTableClose" class="secondary">Fechar</button></div>`;
+  const share=d.querySelector('#fieldTableShare'), download=d.querySelector('#fieldTableDownload');
+  const resetShare=()=>{
+   d.preparedTable=null;
+   share.textContent='Preparar envio';
+   d.querySelector('#fieldTableStatus').textContent='';
+  };
+  const reload=()=>{resetShare();return loadPDFTables(d);};
+  document.body.appendChild(d);
+  d.querySelector('#fieldTableUF').onchange=reload;
+  d.querySelector('#fieldTableChoice').onchange=resetShare;
+  d.querySelector('#fieldTableReload').onclick=reload;
+  d.querySelector('#fieldTableClose').onclick=()=>d.close();
+  d.addEventListener('close',()=>d.remove(),{once:true});
+  download.onclick=()=>downloadTable(d);
+  share.hidden=!(navigator.share&&navigator.canShare);
+  share.onclick=()=>d.preparedTable?shareTable(d):downloadTable(d,true);
+  d.showModal();
  }
- async function downloadTable(d){const status=d.querySelector('#fieldTableStatus'),button=d.querySelector('#fieldTableDownload'),uf=d.querySelector('#fieldTableUF').value,tableId=d.querySelector('#fieldTableChoice').value;
-  if(!s.token||!navigator.onLine){status.textContent='Conecte-se para consultar a tabela atualizada.';return;}if(!['PA','AP'].includes(uf)||!tableId){status.textContent='Selecione o estado e uma tabela válida.';return;}const token=s.token,user=s.user;button.disabled=true;status.textContent='Gerando PDF atualizado…';
-  try{const r=await fetch(s.server+'/api/catalog/table.pdf?uf='+encodeURIComponent(uf)+'&table_id='+encodeURIComponent(tableId),{headers:{Authorization:'Bearer '+token}});if(!r.ok)throw Error((await r.json().catch(()=>({}))).detail||'Não foi possível gerar o PDF.');const blob=await r.blob();if(blob.type!=='application/pdf'||!blob.size)throw Error('O servidor não retornou um PDF válido.');if(s.token!==token||s.user!==user||!d.isConnected)return;downloadBlob(blob,'tabela-'+tableId.replace(/[^a-zA-Z0-9_-]/g,'-')+'.pdf');status.textContent='Tabela atualizada exportada em PDF.';}catch(e){if(d.isConnected)status.textContent=e.message;}finally{button.disabled=false;}
+ async function downloadTable(d,prepareShare=false){
+  const status=d.querySelector('#fieldTableStatus'),download=d.querySelector('#fieldTableDownload'),share=d.querySelector('#fieldTableShare');
+  const ufInput=d.querySelector('#fieldTableUF'),tableInput=d.querySelector('#fieldTableChoice');
+  const uf=ufInput.value,tableId=tableInput.value,token=s.token,user=s.user,request=d.tableRequest;
+  if(!token||!navigator.onLine){status.textContent='Conecte-se para consultar a tabela atualizada.';return;}
+  if(!['PA','AP'].includes(uf)||!tableId){status.textContent='Selecione o estado e uma tabela válida.';return;}
+  const current=()=>d.open&&d.isConnected&&s.token===token&&s.user===user&&sectionAllowed('marcas')&&d.tableRequest===request&&ufInput.value===uf&&tableInput.value===tableId;
+  download.disabled=share.disabled=true;
+  status.textContent='Gerando PDF atualizado…';
+  try{
+   const r=await fetch(s.server+'/api/catalog/table.pdf?uf='+encodeURIComponent(uf)+'&table_id='+encodeURIComponent(tableId),{headers:{Authorization:'Bearer '+token}});
+   if(!r.ok)throw Error((await r.json().catch(()=>({}))).detail||'Não foi possível gerar o PDF.');
+   const blob=await r.blob();
+   if(blob.type!=='application/pdf'||!blob.size)throw Error('O servidor não retornou um PDF válido.');
+   if(!current())return;
+   const name='tabela-'+tableId.replace(/[^a-zA-Z0-9_-]/g,'-')+'.pdf';
+   if(prepareShare){
+    const file=new File([blob],name,{type:'application/pdf'});
+    if(navigator.canShare({files:[file]})){
+     d.preparedTable={file,token,user};
+     share.textContent='Compartilhar PDF';
+     status.textContent='PDF pronto. Toque em Compartilhar PDF e escolha o WhatsApp.';
+     return;
+    }
+   }
+   downloadBlob(blob,name);
+   status.textContent=prepareShare?'PDF baixado. Anexe o arquivo na conversa do cliente.':'Tabela atualizada exportada em PDF.';
+  }catch(e){
+   if(current())status.textContent=e.message;
+  }finally{
+   download.disabled=share.disabled=false;
+  }
  }
- function activityAlert(){let el=document.getElementById('l2FieldActivityAlert');if(!active()){el?.remove();document.getElementById('fieldTableDialog')?.remove();return;}if(!el){el=document.createElement('div');el.id='l2FieldActivityAlert';el.setAttribute('role','status');el.setAttribute('aria-live','polite');document.getElementById('l2WorkspaceBar')?.after(el);}const due=rows().filter(x=>x.date<=today()),late=due.filter(x=>x.date<today());el.replaceChildren();if(!due.length){el.hidden=true;return;}el.hidden=false;const b=document.createElement('button');b.type='button';b.textContent=`${due.length} atividade(s) para acompanhar · ${late.length} atrasada(s) · Ver alertas`;b.onclick=()=>{filter='due';show('hoje');document.querySelector('.field-counters')?.scrollIntoView({block:'start',behavior:'smooth'});};el.appendChild(b);}
+ async function shareTable(d){
+  const {file,token,user}=d.preparedTable;
+  const status=d.querySelector('#fieldTableStatus'),button=d.querySelector('#fieldTableShare');
+  if(s.token!==token||s.user!==user||!sectionAllowed('marcas')){
+   d.close();
+   return;
+  }
+  button.disabled=true;
+  try{
+   await navigator.share({files:[file],title:'Tabela de preços L2'});
+   status.textContent='Confira o destinatário no aplicativo para concluir o envio.';
+  }catch(e){
+   status.textContent=e.name==='AbortError'?'Compartilhamento cancelado.':'Use Baixar PDF para anexar a tabela na conversa do cliente.';
+  }finally{button.disabled=false;}
+ }
+ function activityAlert(){let el=document.getElementById('l2FieldActivityAlert');if(!s.token||s.mustChangePassword||!sectionAllowed('marcas'))document.getElementById('fieldTableDialog')?.remove();if(!active()){el?.remove();return;}if(!el){el=document.createElement('div');el.id='l2FieldActivityAlert';el.setAttribute('role','status');el.setAttribute('aria-live','polite');document.getElementById('l2WorkspaceBar')?.after(el);}const due=rows().filter(x=>x.date<=today()),late=due.filter(x=>x.date<today());el.replaceChildren();if(!due.length){el.hidden=true;return;}el.hidden=false;const b=document.createElement('button');b.type='button';b.textContent=`${due.length} atividade(s) para acompanhar · ${late.length} atrasada(s) · Ver alertas`;b.onclick=()=>{filter='due';show('hoje');document.querySelector('.field-counters')?.scrollIntoView({block:'start',behavior:'smooth'});};el.appendChild(b);}
 
  function card(row){const c=client(row.clientId),phone=String(c.phone||'').replace(/\D/g,''),number=phone.length===10||phone.length===11?'55'+phone:phone;
  return `<article class="field-card"><div class="field-card-heading"><h3>${esc(c.name||'Atividade sem cliente')}</h3><span>${row.date<today()?'Atrasado':row.date===today()?'Hoje':esc(row.date.split('-').reverse().join('/'))}</span></div><p>${esc([c.contact,c.district,c.city].filter(Boolean).join(' · '))}</p><p class="field-note">${esc(row.text)}</p><div class="field-actions">${/^55\d{10,11}$/.test(number)?`<a href="https://wa.me/${number}" target="_blank" rel="noopener noreferrer">WhatsApp</a>`:'<span>Sem WhatsApp válido</span>'}${sectionAllowed('crm')?`<button data-field-client="${esc(row.clientId||'')}">Histórico</button>`:''}${row.clientId&&sectionAllowed('registro')?`<button data-field-visit="${esc(row.clientId)}">Atender</button>`:''}</div></article>`;}
