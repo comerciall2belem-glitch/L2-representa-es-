@@ -6,6 +6,7 @@ import cpq
 import global_search_server
 import next_staging_seed
 import commercial_planning
+import finance_intake
 from portfolio_transfer_20261020 import transfer as transfer_portfolio_20261020
 import drive_backup
 import os, json, time, hashlib, secrets, re, base64, gzip, unicodedata, io, zipfile, asyncio
@@ -141,6 +142,7 @@ def initialize():
         con.execute('ALTER TABLE app_users ADD COLUMN IF NOT EXISTS role TEXT')
         con.execute('ALTER TABLE app_users ADD COLUMN IF NOT EXISTS department TEXT')
         zara.setup(con)
+        finance_intake.setup(con)
         drive_backup.setup(con)
         webchat.setup(con)
         con.execute('CREATE TABLE IF NOT EXISTS entities (kind TEXT NOT NULL, id TEXT NOT NULL, payload JSONB NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY(kind,id))')
@@ -1192,7 +1194,10 @@ def sync(data: Sync, authorization: str | None = Header(default=None)):
                         if 'crmContacts' in previous_client[0]: obj['crmContacts']=previous_client[0]['crmContacts']
                         check_client_scope(con,user,entity_id)
                 elif target_kind in ('order','visit','task','route','opportunity','interaction','fulfillment','lead','settlement','office_finance'):
-                    previous_entity=con.execute('SELECT payload FROM entities WHERE kind=%s AND id=%s',(target_kind,entity_id)).fetchone()
+                    entity_query = 'SELECT payload FROM entities WHERE kind=%s AND id=%s'
+                    if target_kind in ('office_finance', 'settlement'):
+                        entity_query += ' FOR UPDATE'
+                    previous_entity=con.execute(entity_query,(target_kind,entity_id)).fetchone()
                     if previous_entity and previous_entity[0].get('clientId'):
                         check_client_scope(con,user,previous_entity[0]['clientId'])
                     if obj.get('clientId'): check_client_scope(con,user,obj['clientId'])
@@ -1240,6 +1245,10 @@ def sync(data: Sync, authorization: str | None = Header(default=None)):
                     if target == 'price_table' and con.execute("SELECT 1 FROM entities WHERE kind='price' AND coalesce(nullif(payload->>'tableId',''),concat(payload->>'brand','|',payload->>'state'))=%s LIMIT 1",(entity_id,)).fetchone(): raise HTTPException(409,'Tabela possui produtos cadastrados')
                     if target in ('office_finance','office_budget','office_monthly_close','cash_entry','commission_rate','commission_receipt','settlement') and 'finance' not in permissions:
                         raise HTTPException(403, 'Acesso financeiro restrito')
+                    if target == 'office_finance':
+                        finance_intake.check_ledger_deletion(con, entity_id)
+                    if target == 'settlement':
+                        finance_intake.check_settlement_reference(con, entity_id)
                     if target == 'cash_entry':
                         previous = con.execute("SELECT payload FROM entities WHERE kind='cash_entry' AND id=%s",(entity_id,)).fetchone()
                         if previous:
@@ -1340,12 +1349,15 @@ def sync(data: Sync, authorization: str | None = Header(default=None)):
                     if not order_ref or obj.get('clientId') != order_ref[0].get('clientId'):
                         raise HTTPException(400,'Pedido e cliente não correspondem')
                     if kind == 'fulfillment':
+                        previous_stage = previous_entity[0].get('stage') if previous_entity else None
+                        finance_intake.assign_invoice_followup(con, obj, previous_stage)
                         if obj.get('stage') not in ('Conferência','Enviado à indústria','Confirmado pela indústria','Faturado','Em transporte','Entregue','Pós-venda concluído','Ocorrência') or not con.execute('SELECT 1 FROM app_users WHERE username=%s AND active',(obj.get('owner'),)).fetchone():
                             raise HTTPException(400,'Etapa operacional ou responsável inválido')
                         other = con.execute("SELECT 1 FROM entities WHERE kind='fulfillment' AND payload->>'orderId'=%s AND id<>%s LIMIT 1",(obj.get('orderId'),entity_id)).fetchone()
                         if other: raise HTTPException(409,'Pedido já tem acompanhamento')
                     else:
                         if 'finance' not in permissions: raise HTTPException(403,'Acesso financeiro restrito')
+                        finance_intake.check_settlement_reference(con, entity_id)
                         if not isinstance(obj.get('invoiceNumber'),str) or not 1<=len(obj['invoiceNumber'].strip())<=80:
                             raise HTTPException(400,'Documento de faturamento inválido')
                         other = con.execute("SELECT 1 FROM entities WHERE kind='settlement' AND payload->>'orderId'=%s AND payload->>'invoiceNumber'=%s AND id<>%s LIMIT 1",(obj.get('orderId'),obj['invoiceNumber'],entity_id)).fetchone()
@@ -1471,6 +1483,8 @@ def sync(data: Sync, authorization: str | None = Header(default=None)):
                     obj.update(brand=brand,sku=sku,state=state,price=str(price),description=description)
                 if (kind in ('office_finance','office_budget','office_monthly_close','cash_day','cash_entry','commission_rate','commission_receipt') or (kind == 'office_process' and str(obj.get('Área','')) == 'Financeiro')) and 'finance' not in permissions:
                     raise HTTPException(403, 'Acesso financeiro restrito')
+                if kind == 'office_finance':
+                    finance_intake.preserve_ledger_links(con, entity_id, obj, previous_entity[0] if previous_entity else {})
                 if kind == 'office_finance' and obj.get('Data'):
                     try:
                         date.fromisoformat(str(obj['Data']))
@@ -2429,7 +2443,7 @@ def zara_page():
 
 @app.get('/{filename}')
 def asset(filename: str):
-    if filename not in ('field_mobile.js','field_mobile.css','activity_search.js','sales_reports.js','commercial_planning.js','commercial_planning.css','cpq.js','bi_dashboard.js','bi_dashboard.css','invoice_pdf.js','inventory.js','industry_workspace.js','jspdf.umd.min.js','central_operations.js','modern_workspace.js','modern_workspace.css','strategy_ui.css','leaflet.js','leaflet.css','strategic_crm.js','app.js','live_records.js','crm_operations.js','goals_dashboard.js','monthly_goals.js', 'commercial_drafts.js','workspace.js','finance360.js','cash.js','personal-finance.js','sw.js','manifest.json','logo-l2.jpeg','logo-l2-light.jpg','logo-l2-dark.jpg','logo-data.js','icon-192.png','icon-512.png','apple-touch-icon.png'):
+    if filename not in ('field_mobile.js','field_mobile.css','finance_intake.js','activity_search.js','sales_reports.js','commercial_planning.js','commercial_planning.css','cpq.js','bi_dashboard.js','bi_dashboard.css','invoice_pdf.js','inventory.js','industry_workspace.js','jspdf.umd.min.js','central_operations.js','modern_workspace.js','modern_workspace.css','strategy_ui.css','leaflet.js','leaflet.css','strategic_crm.js','app.js','live_records.js','crm_operations.js','goals_dashboard.js','monthly_goals.js', 'commercial_drafts.js','workspace.js','finance360.js','cash.js','personal-finance.js','sw.js','manifest.json','logo-l2.jpeg','logo-l2-light.jpg','logo-l2-dark.jpg','logo-data.js','icon-192.png','icon-512.png','apple-touch-icon.png'):
         raise HTTPException(404)
     if filename in ('logo-l2-light.jpg','logo-l2-dark.jpg'):
         source={'logo-l2-light.jpg':'logo-light.jpg.b64','logo-l2-dark.jpg':'logo-dark.jpg.b64'}[filename]
@@ -2751,3 +2765,5 @@ install_sales_reports(app, auth)
 
 from activity_search import install as install_activity_search
 install_activity_search(app, db, auth, require_sector, sectors_for, is_seller)
+
+finance_intake.install(app, db, auth, sectors_for)
