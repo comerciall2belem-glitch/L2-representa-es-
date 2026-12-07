@@ -1,12 +1,41 @@
 /* Update facts and derived panels without navigating or replacing editing forms. */
 (function(root){
- let timer,stream,retryTimer,activityTimer,failures=0,reading=false,needsRead=false,refreshing=false;
+ let timer,stream,retryTimer,activityTimer,releaseTimer,pressedPointer;
+ let failures=0,reading=false,needsRead=false,refreshing=false,refreshPending=false;
+ function releasePointer(){
+  clearTimeout(releaseTimer);
+  pressedPointer=undefined;
+  if(refreshPending){refreshPending=false;refresh();}
+ }
+ // Keep the same controls from press through click, even when a cloud update arrives.
+ document.addEventListener('pointerdown',e=>{
+  if(!e.target.closest?.('button,summary,label,a,input,select,textarea'))return;
+  clearTimeout(releaseTimer);
+  pressedPointer=e.pointerId;
+ },true);
+ document.addEventListener('pointerup',e=>{
+  if(e.pointerId===pressedPointer)releaseTimer=setTimeout(releasePointer,250);
+ },true);
+ document.addEventListener('pointercancel',e=>{
+  if(e.pointerId===pressedPointer)releasePointer();
+ },true);
+ document.addEventListener('click',()=>{if(pressedPointer!==undefined){clearTimeout(releaseTimer);releaseTimer=setTimeout(releasePointer,0);}},true);
+ root.addEventListener('blur',releasePointer);
+ const controlKey=el=>JSON.stringify([el.tagName,el.getAttribute('onclick'),el.textContent.trim(),{...el.dataset}]);
+ function preserveDetails(current,next){
+  const open=new Map([...current.querySelectorAll('details[data-live-details]')].map(el=>[el.dataset.liveDetails,el.open]));
+  for(const el of next.querySelectorAll('details[data-live-details]')){
+   if(open.has(el.dataset.liveDetails))el.open=open.get(el.dataset.liveDetails);
+  }
+ }
  const activities=()=>{
   const remote=window.commercialActivityOwner===s.user?window.commercialActivityEvents||[]:[];
   const local=s.pending.filter(x=>['client','visit','task','route','order','interaction','opportunity','fulfillment','office_action','office_commercial','office_administrative','price_table','price'].includes(x.type)).map(x=>({entityId:x.data.id,user:x.data.updatedBy||s.user,kind:x.type,action:'upsert',at:x.data.updatedAt,clientName:client(x.data.clientId).name||x.data['Demanda ou problema']||x.data.Demanda||x.data.title||x.data.brand||'',local:true}));
   return [...local,...remote].sort((a,b)=>String(b.at||'').localeCompare(String(a.at||''))).slice(0,100);
  };
+ function refreshAfterBlur(){setTimeout(refresh,0);}
  function refresh(){
+  if(pressedPointer!==undefined){refreshPending=true;return;}
   if(!sectionAllowed(tab)){const app=$('app');if(app)app.textContent='Seu acesso a este setor foi alterado. Escolha uma aba permitida.';return;}
   if(refreshing||!document.getElementById('app')||tab==='personal'||s.mustChangePassword)return;
   refreshing=true;
@@ -16,17 +45,20 @@
    const liveWork=new Map([...preview.querySelectorAll('[data-live-work]')].map(el=>[el.dataset.liveWork,el]));
    for(const node of app.querySelectorAll('[data-live-work]')){
     const next=liveWork.get(node.dataset.liveWork);
-    if(!next||node.innerHTML===next.innerHTML)continue;
+    if(!next)continue;
+    preserveDetails(node,next);
+    const notice=node.querySelector('[data-agenda-status]');
+    const nextNotice=next.querySelector('[data-agenda-status]');
+    if(notice&&nextNotice)nextNotice.textContent=notice.textContent;
+    if(node.innerHTML===next.innerHTML)continue;
     const focused=node.contains(document.activeElement)?document.activeElement:null;
     if(focused?.matches('input,select,textarea')){
-     focused.addEventListener('blur',()=>setTimeout(refresh,0),{once:true});
+     focused.addEventListener('blur',refreshAfterBlur,{once:true});
      continue;
     }
-    const open=node.querySelector('details')?.open;
     node.innerHTML=next.innerHTML;
-    if(node.dataset.liveWork==='client-history'&&open!==undefined)node.querySelector('details').open=open;
-    if(focused?.matches('button')){
-     [...node.querySelectorAll('button')].find(el=>el.getAttribute('onclick')===focused.getAttribute('onclick')&&el.dataset.id===focused.dataset.id)?.focus({preventScroll:true});
+    if(focused?.matches('button,summary,a')){
+     [...node.querySelectorAll('button,summary,a')].find(el=>controlKey(el)===controlKey(focused))?.focus({preventScroll:true});
     }
    }
    // Replace only read-only metrics and record tables. Form nodes, files, selection,

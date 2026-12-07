@@ -35,12 +35,26 @@ function renderSalesHome(){
  <p class="muted workspace-sync">${s.pending.length?s.pending.length+' alterações aguardando sincronização':'Dados sincronizados'} · ${esc(s.syncAt||'Sincronize para atualizar a carteira')}</p>`;
 }
 function renderClientWorkspace(){return `<div class="workspace-actions"><button class="secondary" onclick="window.crmClientId='';show('crm')">Funil e retornos da carteira</button></div>`+renderClients()}
-function renderClientDrawer(){return renderClientWorkspace()+`<dialog id="clientWorkspaceDrawer" class="workspace-drawer" aria-label="Acompanhamento do cliente"><div class="drawer-toolbar"><strong>Cliente · Histórico e acompanhamento</strong><button class="secondary" onclick="closeClientWorkspace()" aria-label="Fechar acompanhamento">Fechar ×</button></div>${renderCRM()}</dialog>`}
-function closeClientWorkspace(){show('clientes')}
+function renderClientDrawer(){
+ const id=window.crmClientId;
+ return renderClientWorkspace()+`<dialog id="clientWorkspaceDrawer" class="workspace-drawer" aria-labelledby="clientWorkspaceTitle"><div class="drawer-toolbar"><strong id="clientWorkspaceTitle">${esc(client(id).name)} · Histórico e acompanhamento</strong><button type="button" class="secondary" onclick="closeClientWorkspace()" aria-label="Fechar acompanhamento">Fechar ×</button></div>${renderCRM()}${clientServiceHistoryHTML(id)}${clientAttachmentsHTML(id)}</dialog>`;
+}
+function focusClientHistory(){
+ const drawer=$('clientWorkspaceDrawer'),history=$('clientServiceHistory');
+ if(!drawer?.open||!history)return;
+ history.focus({preventScroll:true});
+ history.scrollIntoView?.({block:'start'});
+}
+function closeClientWorkspace(){
+ const destination=window.clientWorkspaceReturn||'clientes';
+ window.crmClientId='';
+ window.clientWorkspaceReturn='';
+ show(sectionAllowed(destination)?destination:'clientes');
+}
 function bindWorkspace(){
- workspaceNav();const drawer=$('clientWorkspaceDrawer');if(drawer){drawer.showModal();drawer.addEventListener('cancel',e=>{e.preventDefault();closeClientWorkspace()})}
-
-
+ const drawer=$('clientWorkspaceDrawer');if(!drawer)return;
+ if(typeof drawer.showModal==='function')drawer.showModal();else drawer.setAttribute('open','');
+ drawer.addEventListener('cancel',e=>{e.preventDefault();closeClientWorkspace()});
 }
 async function loadWorkspaceChatCount(){const badge=$('workspaceChatBadge');if(!badge||!s.token||!navigator.onLine)return;const token=s.token;try{const r=await fetch(s.server+'/api/chat/staff/conversations',{headers:{Authorization:'Bearer '+token},cache:'no-store'});if(!r.ok)return;const rows=await r.json();if(token!==s.token||badge!==$('workspaceChatBadge'))return;const count=rows.filter(r=>r.unread>0).length;badge.textContent=count?'· '+count+' pendente(s)':''}catch(_){}}
 function openWorkspaceChat(){
@@ -48,5 +62,5 @@ function openWorkspaceChat(){
  const existing=$('workspaceChatDrawer');if(existing){existing.showModal();return}
  const d=document.createElement('dialog');d.id='workspaceChatDrawer';d.className='workspace-drawer chat-drawer';d.setAttribute('aria-label','Atendimento por link');
  const bar=document.createElement('div');bar.className='drawer-toolbar';const title=document.createElement('strong');title.textContent='Atendimento L2';const close=document.createElement('button');close.className='secondary';close.textContent='Fechar ×';close.onclick=()=>d.close();bar.append(title,close);
- const frame=document.createElement('iframe');frame.src='/atendimento/equipe';frame.title='Painel de atendimento L2';d.append(bar,frame);d.addEventListener('close',()=>{d.remove();loadWorkspaceChatCount()});document.body.append(d);d.showModal();
+ const link=document.createElement('a');link.href='/atendimento/equipe';link.target='_blank';link.rel='noopener';link.textContent='Abrir painel de conversas';d.append(bar,link);d.addEventListener('close',()=>{d.remove();loadWorkspaceChatCount()});document.body.append(d);d.showModal();
 }
