@@ -13,12 +13,28 @@
   try{
    const html=render(true);if(!html)return;
    const preview=document.createElement('div');preview.innerHTML=html;const app=$('app');
+   const liveWork=new Map([...preview.querySelectorAll('[data-live-work]')].map(el=>[el.dataset.liveWork,el]));
+   for(const node of app.querySelectorAll('[data-live-work]')){
+    const next=liveWork.get(node.dataset.liveWork);
+    if(!next||node.innerHTML===next.innerHTML)continue;
+    const focused=node.contains(document.activeElement)?document.activeElement:null;
+    if(focused?.matches('input,select,textarea')){
+     focused.addEventListener('blur',()=>setTimeout(refresh,0),{once:true});
+     continue;
+    }
+    const open=node.querySelector('details')?.open;
+    node.innerHTML=next.innerHTML;
+    if(node.dataset.liveWork==='client-history'&&open!==undefined)node.querySelector('details').open=open;
+    if(focused?.matches('button')){
+     [...node.querySelectorAll('button')].find(el=>el.getAttribute('onclick')===focused.getAttribute('onclick')&&el.dataset.id===focused.dataset.id)?.focus({preventScroll:true});
+    }
+   }
    // Replace only read-only metrics and record tables. Form nodes, files, selection,
    // focus, scroll position and unsaved field contents are never recreated.
    for(const selector of ['.l2-b2b-check','.l2-metrics','.l2-dashboard-grid','.l2-client-status-tabs','.client-directory','.l2-product-grid','#goalsDashboardData','#crm360Dashboard','.cards','.workspace-stats','.workspace-sync','.scroll','#clientTimeline','h3','.muted','.fin-chart','[data-live-client-facts]']){
     const current=[...app.querySelectorAll(selector)],next=[...preview.querySelectorAll(selector)];
     if(current.length!==next.length)continue;
-    current.forEach((node,index)=>{if(node.closest('form')||node.querySelector('input,textarea,select,form,[contenteditable="true"]')||next[index].querySelector('input,textarea,select,form'))return;
+    current.forEach((node,index)=>{if(node.closest('form,[data-live-work]')||node.querySelector('input,textarea,select,form,[contenteditable="true"]')||next[index].querySelector('input,textarea,select,form'))return;
      if(node.innerHTML!==next[index].innerHTML){const top=node.scrollTop,left=node.scrollLeft;node.innerHTML=next[index].innerHTML;node.scrollTop=top;node.scrollLeft=left;}
     });
    }
@@ -51,7 +67,7 @@
   const form=$('memberCreateForm');if(form){toggleSellerFields(form);if(!form.dataset.validationBound){form.dataset.validationBound='1';form.addEventListener('invalid',event=>{const out=$('adminTeamNotice');if(out)out.textContent='Confira o campo '+(event.target.closest('label')?.textContent.trim()||event.target.name)+'.';},true);}}
   if($('leadConversionPanel'))loadLeadConversion();
   if($('commercialActivity'))loadCommercialActivity();
-  clearInterval(activityTimer);activityTimer=setInterval(()=>{if(!document.hidden&&navigator.onLine&&s.token){if(['crm','gestao','crescimento','hoje'].includes(tab))requestRead();else if($('commercialActivity'))loadCommercialActivity();}},15000);
+  clearInterval(activityTimer);activityTimer=setInterval(()=>{if(!document.hidden&&navigator.onLine&&s.token){if(['crm','gestao','crescimento','hoje','office','operations','clientes','rota'].includes(tab))requestRead();else if($('commercialActivity'))loadCommercialActivity();}},15000);
   connected();
  }
  async function connected(){

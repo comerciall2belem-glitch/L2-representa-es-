@@ -135,32 +135,81 @@ def cadence(client, orders, visits=(), today=None):
     if last and (not last_contact or last > last_contact):
         next_contact = last + timedelta(days=7)
     return {'status': status, 'lastPurchase': last.isoformat() if last else None,
-            'daysSincePurchase': age, 'cycleDays': cycle, 'cycleSource': 'Histórico' if intervals else 'Padrão', 'cycleMeanDays':round(normal_cycle,2) if normal_cycle else None, 'cycleSample':len(intervals), 'reorderAlert':bool(normal_cycle and age is not None and age > normal_cycle*1.2),
+            'daysSincePurchase': age, 'cycleDays': cycle, 'cycleSource': 'Histórico' if intervals else 'Padrão', 'cycleMeanDays':round(normal_cycle,2) if normal_cycle else None, 'cycleDaysExact':normal_cycle, 'cycleSample':len(intervals), 'reorderAlert':bool(normal_cycle and age is not None and age > normal_cycle*1.2),
             'purchaseCount': len(purchases), 'last30Revenue':round(recent,2), 'baselineMonthlyRevenue':round(baseline_monthly,2) if len(baseline)>=2 else None, 'volumeDrop':volume_drop,
             'recordedRevenue': round(sum(safe_amount(o.get('amount')) for o in orders if o.get('clientId')==client['id'] and o.get('status') in BUYING and (d:=local_date(o.get('date'))) and d<=today),2),
             'nextContact': next_contact.isoformat(), 'overdueCycle': age is not None and age > cycle,
             'priority': (20 if client.get('fieldTemperature')=='Quente' else 0) + (15 if volume_drop else 0) + (40 if status=='Inativo' else 25 if status=='Em risco' else 10 if status=='Sem histórico' else 0) + (min(40, safe_amount(client.get('tdc', {}).get('score', 0))*0.4) if valid_demand(client.get('tdc',{}),today) else 0),
             'evaluatedDate': today.isoformat(), 'updatedAt': datetime.now(TZ).isoformat()}
 
+def mcr_task(client, info, previous, today, needs_review, contacts):
+    last_purchase = local_date(info['lastPurchase'])
+    last_activity = max([d for d in [last_purchase, *contacts] if d and d <= today], default=None)
+    due = last_activity + timedelta(days=7) if last_activity else today
+    if info['reorderAlert']:
+        threshold = math.floor(info['cycleDaysExact'] * 1.2) + 1
+        reorder_due = last_purchase + timedelta(days=threshold)
+        due = max(due, reorder_due)
+    elif info['status'] == 'Inativo':
+        due = max(due, last_purchase + timedelta(days=60))
+
+    same_owner = previous.get('user') == client.get('owner', '')
+    status = previous.get('status', 'Aberta')
+    resolved = status in ('Concluída', 'Concluído', 'Concluida', 'Concluido', 'Cancelada', 'Cancelado')
+    completed = local_date(previous.get('completedAt') or previous.get('date')) if resolved else None
+    if not (same_owner and resolved and completed and due <= completed):
+        status = 'Aberta'
+    task = {
+        'id': 'mcr-' + client['id'], 'clientId': client['id'], 'user': client.get('owner', ''),
+        'responsibleNeedsReview': needs_review, 'date': due.isoformat(), 'status': status,
+        'text': 'Prioridade: recompra ultrapassou 120% do ciclo' if info['reorderAlert'] else
+                'Reativar cliente' if info['status'] == 'Inativo' else 'Contato de acompanhamento',
+        'priority': 'Alta' if info['reorderAlert'] else 'Normal', 'cycleDays': info['cycleMeanDays'],
+        'notes': 'MCR · ' + info['status'], 'source': 'MCR',
+    }
+    if status != 'Aberta':
+        task['completedAt'] = completed.isoformat()
+        if previous.get('completedByVisitId'):
+            task['completedByVisitId'] = previous['completedByVisitId']
+    return task
+
+
+def real_contact(kind, item):
+    if kind == 'visit':
+        return item.get('result') in ('Visitado - pedido', 'Visitado - sem pedido', 'Contato remoto')
+    return (kind == 'interaction' and item.get('type') in
+            ('Conversa', 'Ligação', 'WhatsApp', 'E-mail', 'Reunião', 'Pós-venda')
+            and bool(str(item.get('text') or '').strip()) and item.get('source') != 'MCR'
+            and not item.get('tableId'))
+
+
+def contact_date(item):
+    value = item.get('at') or item.get('date')
+    if item.get('at'):
+        try:
+            timestamp = datetime.fromisoformat(value)
+            if timestamp.tzinfo is not None:
+                return timestamp.astimezone(TZ).date()
+        except (TypeError, ValueError):
+            pass
+    return local_date(value)
+
+
 def refresh_client(con, client_id):
     con.execute("SELECT payload FROM entities WHERE kind='client' AND id=%s FOR UPDATE",(client_id,))
     client = record(con, 'client', client_id)
     rows = con.execute("SELECT kind,payload FROM entities WHERE kind IN ('order','visit','interaction') AND payload->>'clientId'=%s", (client_id,)).fetchall()
-    info = cadence(client, [p for k,p in rows if k=='order'], [p for k,p in rows if k!='order'])
+    today = datetime.now(TZ).date()
+    info = cadence(client, [p for k,p in rows if k=='order'], [p for k,p in rows if k!='order'], today)
+    contacts = [contact_date(p) for k,p in rows if real_contact(k,p)]
     client['mcr'] = info
     put(con, 'client', client)
     task_id = 'mcr-' + client_id
     previous = con.execute("SELECT payload FROM entities WHERE kind='task' AND id=%s", (task_id,)).fetchone()
     member = con.execute('SELECT username FROM app_users WHERE username=%s AND active', (client.get('owner',''),)).fetchone()
-    task = {'responsibleNeedsReview': not bool(member), 'id': task_id, 'clientId': client_id, 'user': client.get('owner',''), 'date': info['nextContact'],
-            'text': 'Prioridade: recompra ultrapassou 120% do ciclo' if info['reorderAlert'] else 'Reativar cliente' if info['status']=='Inativo' else 'Contato de acompanhamento',
-            'priority':'Alta' if info['reorderAlert'] else 'Normal', 'cycleDays':info['cycleMeanDays'],
-            'notes': 'MCR · '+info['status'], 'status': 'Aberta', 'source':'MCR'}
-    if info['reorderAlert']:
-        task['date'] = datetime.now(TZ).date().isoformat()
-    if previous and previous[0].get('date') == task['date'] and previous[0].get('priority') == task['priority']:
-        task['status'] = previous[0].get('status', 'Aberta')
-    put(con, 'task', task)
+    task = mcr_task(client, info, previous[0] if previous else {}, today, not member, contacts)
+    if not previous or task != previous[0]:
+        put(con, 'task', task)
     # Preserve published agenda; update priority instead of moving appointments silently.
     for row in con.execute("SELECT payload FROM entities WHERE kind='route' AND payload->>'clientId'=%s AND payload->>'date'>=%s", (client_id, datetime.now(TZ).date().isoformat())).fetchall():
         route = row[0]
@@ -183,10 +232,31 @@ def update_mcr_task_owner(con, client):
         put(con, 'task', {**task, 'user': owner, 'responsibleNeedsReview': needs_review})
 
 
+def complete_visit_task(con, visit):
+    task_id = visit.get('sourceTaskId')
+    performed = contact_date(visit)
+    if not task_id or not performed or performed > datetime.now(TZ).date() or not real_contact('visit', visit):
+        return
+    row = con.execute("SELECT payload FROM entities WHERE kind='task' AND id=%s FOR UPDATE",
+                      (task_id,)).fetchone()
+    if not row:
+        return
+    task = row[0]
+    if (task.get('status') not in ('Aberta', 'Em andamento') or task.get('source') == 'MCR'
+            or task.get('clientId') != visit.get('clientId') or task.get('user') != visit.get('user')):
+        return
+    put(con, 'task', {**task, 'status': 'Concluída', 'completedAt': performed.isoformat(),
+                      'completedByVisitId': visit['id']})
+    con.execute("INSERT INTO audit_log(username,kind,entity_id,action) VALUES(%s,'task',%s,'completed_by_visit')",
+                (visit['user'], task_id))
+
+
 def event(con, kind, item):
     if kind == 'client':
         update_mcr_task_owner(con, item)
     if kind in ('order','visit','interaction') and item.get('clientId'):
+        if kind == 'visit':
+            complete_visit_task(con, item)
         refresh_client(con, item['clientId'])
         if kind=='order' and item.get('status') in BUYING and local_date(item.get('date')) and local_date(item['date'])<=datetime.now(TZ).date():
             client=record(con,'client',item['clientId'])
