@@ -1,6 +1,7 @@
 /* Derived commercial indicators. No commission, cash or cost data. */
 (function(root){
  const closed=x=>['Concluída','Concluído','Concluido','Concluida','Cancelado','Cancelada','Resolvido','Resolvida','Ganho','Perdido','Pós-venda','Entregue','Faturado','Pedido confirmado'].includes(x);
+ const attendanceTask=t=>Boolean(t.clientId&&(t.source==='MCR'||t.sourceVisitId||t.sourceInteractionId||['Visita','Ligação','Reunião','WhatsApp','Retorno'].includes(t.type)));
  const attendedVisit=v=>['Visitado - pedido','Visitado - sem pedido','Contato remoto'].includes(v.result);
  const date=x=>{if(typeof x!=='string')return '';const d=x.trim().slice(0,10);if(!/^\d{4}-\d{2}-\d{2}$/.test(d))return '';const parsed=new Date(d+'T12:00:00Z');return Number.isFinite(parsed.getTime())&&parsed.toISOString().slice(0,10)===d?d:'';};
  const dayNumber=x=>Date.parse(date(x)+'T12:00:00Z')/86400000;
@@ -26,26 +27,50 @@
    return {...o,stage,active,age,action,alert:active&&(age===null||age>=7||!action.date||!action.text||action.date<day)};
   });
  }
+ function orderWork(state){
+  const orders=new Map((state.orders||[]).filter(o=>o.id).map(o=>[o.id,o])), work=new Map();
+  for(const item of state.fulfillments||[]){
+   const order=orders.get(item.orderId);
+   if(!order||order.status==='Cancelado')continue;
+   let stage=item.stage;
+   if(order.status==='Entregue'&&stage!=='Ocorrência'&&stage!=='Pós-venda concluído')stage='Entregue';
+   if(order.status==='Faturado'&&['Conferência','Enviado à indústria','Confirmado pela indústria'].includes(stage))stage='Faturado';
+   work.set(order.id,{...item,stage,due:stage===item.stage?item.due:''});
+  }
+  const owner=(state.team||[]).includes('Marlene')?'Marlene':(state.team||[]).includes('Laís')?'Laís':'';
+  for(const order of orders.values()){
+   if(work.has(order.id)||!['Confirmado','Faturado'].includes(order.status))continue;
+   const confirmed=date((order.stageHistory||[]).find(x=>x.stage==='Confirmado')?.at||order.date);
+   const due=order.status==='Confirmado'&&confirmed?new Date((dayNumber(confirmed)+2)*864e5).toISOString().slice(0,10):'';
+   work.set(order.id,{orderId:order.id,clientId:order.clientId,stage:order.status==='Faturado'?'Faturado':'Conferência',owner,due});
+  }
+  return [...work.values()];
+ }
  function overview(state,day){
   const ids=new Set(state.clients.map(c=>c.id)),pending=new Map(),events=[];
   const add=(key,x)=>{if(!pending.has(key))pending.set(key,x)};
   const routineReminders=(state.tasks||[]).filter(x=>!closed(x.status)&&routineReminder(x)&&(!x.clientId||ids.has(x.clientId)));
-  for(const x of state.tasks||[])if(!routineReminder(x)&&!closed(x.status)&&(!x.clientId||ids.has(x.clientId)))add(x.sourceVisitId?'visit:'+x.sourceVisitId:x.sourceOpportunityId?'opportunity:'+x.sourceOpportunityId:'task:'+x.id,{...x,kind:'task',due:date(x.date),title:x.text});
+  const inactiveOpportunities=new Set((state.opportunities||[]).filter(o=>closed(o.stage)).map(o=>o.id));
+  for(const x of state.tasks||[])if(!inactiveOpportunities.has(x.sourceOpportunityId)&&!routineReminder(x)&&!closed(x.status)&&(!x.clientId||ids.has(x.clientId)))add(x.sourceVisitId?'visit:'+x.sourceVisitId:x.sourceOpportunityId?'opportunity:'+x.sourceOpportunityId:'task:'+x.id,{...x,kind:'task',due:date(x.date),title:x.text});
   for(const x of state.visits||[])if(!(state.tasks||[]).some(t=>t.sourceVisitId===x.id&&closed(t.status))&&ids.has(x.clientId)&&x.next&&x.returnDate&&!closed(x.nextStatus))add('visit:'+x.id,{...x,kind:'visit',due:date(x.returnDate),title:x.next});
   for(const x of state.opportunities||[])if(ids.has(x.clientId)&&!closed(x.stage)){const a=opportunityAction(x,state.tasks);if(a.date||a.text)add('opportunity:'+x.id,{...x,kind:'opportunity',due:a.date,title:a.text||'Retornar negociação '+x.brand});}
   const attendedVisits=(state.visits||[]).filter(attendedVisit);
   for(const x of state.routes||[])if(ids.has(x.clientId)&&!closed(x.status)&&x.status!=='Cliente ausente'&&!attendedVisits.some(v=>
-   v.clientId===x.clientId&&(v.routeId?v.routeId===x.id:v.date===x.date)
+   v.clientId===x.clientId&&(v.routeId?v.routeId===x.id:v.date===x.date&&(!v.user||!x.user||v.user===x.user))
   ))add('route:'+x.id,{...x,kind:'route',due:date(x.date),title:x.objective||'Atendimento agendado'});
   for(const collection of ['officeActions','officeCommercial','officeAdministrative'])for(const x of state[collection]||[])if(!closed(x.Status)&&!(/financeiro/i.test(x['Área']||'')))add(collection+':'+x.id,{...x,kind:'office',collection,due:date(x.Prazo||x['Data retorno']),title:x['Demanda ou problema']||x['Próxima ação']||x.Demanda||x.Atividade||'Pendência do escritório',user:x.Responsável});
-  for(const x of state.fulfillments||[])if(!['Entregue','Pós-venda concluído'].includes(x.stage)&&!(state.orders||[]).some(o=>o.id===x.orderId&&o.status==='Cancelado')&&(!x.clientId||ids.has(x.clientId)))add('fulfillment:'+x.id,{...x,kind:'fulfillment',due:date(x.due),title:'Pedido · '+(x.stage||'Conferência'),user:x.owner});
+  for(const x of orderWork(state)){
+   if(x.clientId&&!ids.has(x.clientId)||x.stage==='Pós-venda concluído'||x.stage==='Entregue'&&!date(x.postSaleDate))continue;
+   const postSale=x.stage==='Entregue';
+   add('fulfillment:'+x.orderId,{...x,kind:'fulfillment',due:date(postSale?x.postSaleDate:x.due),title:postSale?'Pedido · Realizar pós-venda':'Pedido · '+(x.stage||'Conferência'),user:x.owner});
+  }
   const rows=[...pending.values()].sort((a,b)=>(a.due||'9999').localeCompare(b.due||'9999'));
   const clients=state.clients.map(c=>{
    const orders=(state.orders||[]).filter(o=>o.clientId===c.id&&['Confirmado','Faturado','Entregue'].includes(o.status)&&o.date<=day).sort((a,b)=>a.date.localeCompare(b.date));
    const dates=[...new Set(orders.map(o=>o.date))],gaps=dates.slice(1).map((d,i)=>dayNumber(d)-dayNumber(dates[i])).filter(n=>n>0).sort((a,b)=>a-b);
    const cadence=gaps.length>=2?gaps.length%2?gaps[Math.floor(gaps.length/2)]:(gaps[gaps.length/2-1]+gaps[gaps.length/2])/2:null;
    const last=dates.at(-1),reorderDate=cadence!==null?new Date((dayNumber(last)+Math.round(cadence))*86400000).toISOString().slice(0,10):null;
-   const attended=[...(state.visits||[]).filter(v=>attendedVisit(v)),...(state.interactions||[])].some(v=>v.clientId===c.id&&date(v.date||v.at).startsWith(day.slice(0,7))&&date(v.date||v.at)<=day);
+   const attended=[...attendedVisits,...(state.interactions||[]).filter(i=>['Conversa','Ligação','WhatsApp','E-mail','Reunião','Pós-venda'].includes(i.type)&&String(i.text||'').trim())].some(v=>v.clientId===c.id&&date(v.date||v.at).startsWith(day.slice(0,7))&&date(v.date||v.at)<=day);
    const ticket=orders.length?orders.reduce((n,o)=>n+Number(o.amount||0),0)/orders.length:null;
    const open=(state.opportunities||[]).filter(o=>o.clientId===c.id&&!closed(o.stage)),amount=open.reduce((n,o)=>n+Number(o.amount||0),0);
    return {client:c,attended,cadence,reorderDate,ticket,potential:open.length?amount:reorderDate&&reorderDate<=day?ticket:null,basis:open.length?'Oportunidades abertas':reorderDate&&reorderDate<=day?'Ticket histórico · recompra prevista':'Sem base suficiente'};
@@ -92,6 +117,6 @@
   const week=Array.from({length:6},(_,i)=>{const d=new Date((monday+i)*86400000).toISOString().slice(0,10),planned=routes.filter(v=>date(v.date)===d),actual=contacts(d);return {date:d,planned:new Set(planned.map(v=>v.clientId).filter(Boolean)).size,attended:actual.size,sales:orders.filter(o=>date(o.date)===d).reduce((n,o)=>n+Number(o.amount||0),0)}});
   return {planned:week.find(x=>x.date===day)?.planned||0,attended:todayContacts.size,prospects:prospects.size,pending:pending.length,priorities:dailyPriorities(pending,clients,day,user),orders:orders.filter(o=>date(o.date)===day).length,sales:orders.filter(o=>date(o.date)===day).reduce((n,o)=>n+Number(o.amount||0),0),week};
  }
- root.CRMOperations={b2bFacts,opportunityAction,sellerDay,routineReminder,historicalForecast,attendedVisit,overview,targets,businessDays,closed,filterPending,dailyPriorities};
+ root.CRMOperations={b2bFacts,opportunityAction,sellerDay,routineReminder,historicalForecast,attendedVisit,attendanceTask,orderWork,overview,targets,businessDays,closed,filterPending,dailyPriorities};
  if(typeof module!=='undefined')module.exports=root.CRMOperations;
 })(typeof window==='undefined'?globalThis:window);

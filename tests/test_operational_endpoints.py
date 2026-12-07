@@ -71,9 +71,13 @@ class OperationalEndpointTests(unittest.TestCase):
 
     def test_text_endpoint_checks_client_and_records_acceptance(self):
         scope=self.scope();data=SimpleNamespace(clientId='client',message='Mensagem comercial')
+        events=[]
+        scope['strategic_crm']=SimpleNamespace(event=lambda _, kind, item:events.append((kind,item)))
         result=asyncio.run(scope['send_whatsapp_text'](data,'auth'))
         self.assertEqual(result['messageId'],'wamid.text')
         self.assertEqual(result['status'],'accepted')
         self.assertTrue(result['historyRecorded'])
+        self.assertEqual([(kind,item['clientId'],item['messageId']) for kind,item in events],
+                         [('interaction','client','wamid.text')])
         scope=self.scope(False)
         with self.assertRaises(HTTPException):asyncio.run(scope['send_whatsapp_text'](data,'auth'))

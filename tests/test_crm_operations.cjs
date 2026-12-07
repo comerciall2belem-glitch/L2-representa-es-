@@ -65,3 +65,35 @@ assert.equal(crm.filterPending([{due:'2026-10-05'},{due:'2026-10-06'},{due:'2026
  assert.equal(crm.b2bFacts(state,[{...o,stage:'Ganho'}],day)[0].stage,'Negociação');
 }
 console.log('Funil B2B: contatos reais, escopo, deduplicação, reagendamento e conclusão: OK');
+
+{
+ const day='2026-12-07';
+ const state={
+  team:['Marlene','Laís'],
+  clients:[{id:'a'}],
+  orders:[
+   {id:'new',clientId:'a',status:'Confirmado',date:'2026-11-20',stageHistory:[{stage:'Confirmado',at:'2026-12-07T10:00:00-03:00'}]},
+   {id:'billed',clientId:'a',status:'Faturado'},
+   {id:'delivered',clientId:'a',status:'Entregue'},
+   {id:'cancelled',clientId:'a',status:'Cancelado'},
+   {id:'draft',clientId:'a',status:'Pendente'},
+  ],
+  fulfillments:[
+   {id:'old',orderId:'billed',clientId:'a',stage:'Conferência',due:day,owner:'Laís'},
+   {id:'post',orderId:'delivered',clientId:'a',stage:'Em transporte',postSaleDate:'2026-12-10'},
+   {id:'stale',orderId:'cancelled',clientId:'a',stage:'Conferência'},
+  ],
+  opportunities:[{id:'lost',clientId:'a',stage:'Perdido'}],
+  tasks:[{id:'lost-action',clientId:'a',sourceOpportunityId:'lost',status:'Aberta'}],
+ };
+ const items=crm.overview(state,day).pending;
+ assert.equal(items.length,3);
+ assert.equal(items.find(x=>x.orderId==='new').due,'2026-12-09');
+ assert.equal(items.find(x=>x.orderId==='new').owner,'Marlene');
+ assert.equal(items.find(x=>x.orderId==='billed').stage,'Faturado');
+ assert.equal(items.find(x=>x.orderId==='billed').due,'');
+ assert.equal(items.find(x=>x.orderId==='delivered').title,'Pedido · Realizar pós-venda');
+ assert.equal(items.find(x=>x.orderId==='delivered').due,'2026-12-10');
+ state.fulfillments[1].stage='Pós-venda concluído';
+ assert.equal(crm.overview(state,day).pending.length,2);
+}

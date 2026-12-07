@@ -2636,6 +2636,7 @@ async def send_whatsapp_text(data: WhatsAppText, authorization: str | None = Hea
             payload={'id':event_id,'clientId':data.clientId,'type':'WhatsApp','text':data.message,'owner':user,'at':datetime.now(TZ).isoformat(),'messageId':mid,'deliveryStatus':'accepted'}
             con.execute("INSERT INTO entities(kind,id,payload) VALUES('interaction',%s,%s)",(event_id,Jsonb(payload)))
             project_attendance(con,'interaction',event_id,payload)
+            strategic_crm.event(con, 'interaction', payload)
             con.execute("INSERT INTO audit_log(username,kind,entity_id,action) VALUES(%s,'interaction',%s,'whatsapp_text_accepted')",(user,event_id))
     except Exception:
         logging.getLogger('uvicorn.error').error('whatsapp_text accepted history_failed')

@@ -15,6 +15,11 @@ const fs=require('fs'),assert=require('assert'),{JSDOM}=require(process.env.L2_J
  w.eval("testState.orders.push({id:'o1',clientId:'c1',brand:'BT',sellerResponsible:'Euler',date:'2026-10-07',status:'Confirmado',amount:250});queue('order',testState.orders[0]);L2Live.refresh();");
  assert.equal(w.document.getElementById('orderForm'),form);assert.equal(notes.value,'Texto não salvo');assert.equal(w.document.activeElement,notes);assert.equal(notes.selectionStart,3);assert(w.document.querySelector('.cards').textContent.includes('250,00'));
  w.show('crm');assert(w.document.getElementById('clientTimeline').textContent.includes('Cliente Teste'));assert(w.document.getElementById('clientTimeline').textContent.includes('250,00'));
+ const agenda=w.document.querySelector('[data-live-work="agenda"]');
+ w.eval("testState.tasks.push({id:'office-pending',user:'Ana Paula',date:'2026-01-01',status:'Aberta',text:'Conferir atendimento de teste'});L2Live.refresh();");
+ assert(agenda.textContent.includes('Conferir atendimento de teste'));
+ w.eval("testState.tasks.find(x=>x.id==='office-pending').status='Concluída';L2Live.refresh();");
+ assert(!agenda.textContent.includes('Conferir atendimento de teste'));
  const crmForm=w.document.getElementById('crmOpportunityForm');crmForm.elements.namedItem('notes').value='Negociação em edição';
  w.eval("testState.visits.push({id:'v1',clientId:'c1',date:'2026-10-07',result:'Contato remoto',notes:'Atendimento de teste'});testState.orders.push({id:'pending',clientId:'c1',date:'2026-10-07',status:'Pendente',amount:50});L2Live.refresh();");
  assert.equal(w.document.getElementById('crmOpportunityForm'),crmForm);assert.equal(crmForm.elements.namedItem('notes').value,'Negociação em edição');assert(w.document.getElementById('clientTimeline').textContent.includes('Atendimento de teste'));

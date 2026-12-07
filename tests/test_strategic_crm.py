@@ -44,6 +44,25 @@ class LogicTests(unittest.TestCase):
         for age,status in ((14,'Ativo'),(15,'Em risco'),(59,'Em risco'),(60,'Inativo')):
             order={'clientId':'a','status':'Faturado','date':str(DAY-timedelta(days=age))}
             self.assertEqual(cadence({'id':'a'},[order],today=DAY)['status'],status)
+    def test_overdue_reorder_keeps_deadline_and_uses_real_contact(self):
+        from strategic_crm import mcr_task, real_contact
+        client={'id':'a','owner':'Erika'}
+        orders=[{'clientId':'a','status':'Confirmado','date':d}
+                for d in ('2026-09-01','2026-09-15','2026-09-29')]
+        now=date(2026,10,20)
+        info=cadence(client,orders,today=now)
+        task=mcr_task(client,info,{},now,False,[])
+        self.assertEqual(task['date'],'2026-10-16')
+        tomorrow=now+timedelta(days=1)
+        self.assertEqual(mcr_task(client,info,task,tomorrow,False,[]),task)
+        completed={**task,'status':'Concluída','completedAt':str(now)}
+        self.assertEqual(mcr_task(client,info,completed,tomorrow,False,[])['status'],'Concluída')
+        after_contact=mcr_task(client,info,task,now,False,[now])
+        self.assertEqual(after_contact['date'],'2026-10-27')
+        self.assertFalse(real_contact('visit',{'result':'Cliente ausente'}))
+        self.assertFalse(real_contact('interaction',{'type':'WhatsApp','text':'Tabela','tableId':'BT-PA'}))
+        self.assertTrue(real_contact('visit',{'result':'Contato remoto'}))
+
     def test_route_respects_hours_scope_and_missing_coordinates(self):
         clients=[{'id':'open','state':'PA','city':'Belém','latitude':-1.45,'longitude':-48.49,'opens':'10:00','closes':'12:00'},
                  {'id':'closed','state':'PA','city':'Belém','latitude':-1.451,'longitude':-48.49,'opens':'09:00','closes':'09:20'},
@@ -100,6 +119,21 @@ class EndpointTests(unittest.TestCase):
         configure(db=lambda:self.con,auth=auth,require_sector=lambda *a:None,valid_cnpj=lambda c:c=='11222333000181',
                   check_client_scope=scope,is_seller=lambda *a:True,scoped_rows=lambda c,k,u:[x for (kind,i),x in c.entities.items() if kind==k and (x.get('owner')==u or x.get('clientId') in {v['id'] for (ki,j),v in c.entities.items() if ki=='client' and v.get('owner')==u})])
         app=FastAPI();app.include_router(router);self.api=TestClient(app);self.headers={'Authorization':'Bearer allowed'}
+    def test_linked_attendance_closes_only_the_matching_task_once(self):
+        from strategic_crm import complete_visit_task
+        task={'id':'t','clientId':'a','user':'Erika','status':'Aberta'}
+        self.con.entities[('task','t')]=task
+        visit={'id':'v','sourceTaskId':'t','clientId':'a','user':'Erika',
+               'date':'2026-01-01','result':'Cliente ausente'}
+        complete_visit_task(self.con,visit)
+        complete_visit_task(self.con,{**visit,'result':'Contato remoto','clientId':'b'})
+        self.assertEqual(self.con.entities[('task','t')]['status'],'Aberta')
+        valid={**visit,'result':'Contato remoto'}
+        complete_visit_task(self.con,valid)
+        complete_visit_task(self.con,valid)
+        self.assertEqual(self.con.entities[('task','t')]['completedByVisitId'],'v')
+        self.assertEqual(len(self.con.audit),1)
+
     def test_authentication_and_validation(self):
         self.assertEqual(self.api.get('/api/strategy/overview').status_code,401)
         d=qualification().model_dump(mode='json');d['state']='SP'
