@@ -1,7 +1,7 @@
 const assert=require('node:assert/strict');
 const crm=require('../crm_operations.js');
 const state={clients:[{id:'a',name:'A',brands:'BT'},{id:'b',name:'B'}],tasks:[{id:'t',clientId:'a',sourceVisitId:'v',text:'Retorno',date:'2026-10-01',status:'Aberta'}],visits:[{id:'v',clientId:'a',date:'2026-10-02',result:'Contato remoto',next:'Retorno',returnDate:'2026-10-01'}],interactions:[],routes:[],officeActions:[{id:'f','Área':'Financeiro',Status:'Aberta',Prazo:'2026-10-01'},{id:'o','Área':'Comercial',Status:'Aberta',Prazo:'2026-10-03'}],opportunities:[],orders:[{clientId:'a',date:'2026-07-01',status:'Faturado',amount:100},{clientId:'a',date:'2026-08-01',status:'Faturado',amount:200},{clientId:'a',date:'2026-09-01',status:'Faturado',amount:300},{clientId:'a',date:'2026-11-01',status:'Faturado',amount:99999}],goals:[]};
-let m=crm.overview(state,'2026-10-06');assert.equal(m.pending.length,2);assert.equal(m.withoutService.length,1);assert.equal(m.reorders.length,1);assert.equal(m.potential,200);assert.equal(m.unknownPotential,1);
+let m=crm.overview(state,'2026-10-06');assert.equal(m.pending.length,2);assert.equal(m.withoutService.length,1);assert.equal(m.reorders.length,0);assert.equal(m.potential,0);assert.equal(m.unknownPotential,2);
 state.tasks[0].status='Concluída';assert.equal(crm.overview(state,'2026-10-06').pending.length,1);
 state.opportunities.push({id:'op',clientId:'a',stage:'Negociação',amount:900,followUp:'2026-10-07'});assert.equal(crm.overview(state,'2026-10-06').potential,900);
 state.goals=[{month:'2026-10',user:'Euler',brand:'BT',amount:2200}];state.routes=[{id:'r',date:'2026-10-06',user:'Euler',clientId:'a'}];state.orders.push({clientId:'a',date:'2026-10-06',user:'Euler',brand:'BT',amount:50,status:'Confirmado'});
@@ -96,4 +96,28 @@ console.log('Funil B2B: contatos reais, escopo, deduplicação, reagendamento e 
  assert.equal(items.find(x=>x.orderId==='delivered').due,'2026-12-10');
  state.fulfillments[1].stage='Pós-venda concluído';
  assert.equal(crm.overview(state,day).pending.length,2);
+}
+
+{
+ const day='2026-12-07', state={
+  clients:[{id:'attended'},{id:'confirmed'},{id:'open'},{id:'attempt'}],
+  visits:[{clientId:'attended',date:'2026-12-02',result:'Visitado - sem pedido'},
+          {clientId:'attempt',date:'2026-12-02',result:'Reagendado'}],
+  orders:[{id:'old-order',clientId:'confirmed',date:'2026-11-18',status:'Confirmado',
+           stageHistory:[{stage:'Confirmado',at:'2026-12-03T18:23:00Z'}]},
+          {id:'draft',clientId:'open',date:day,status:'Orçamento'}],
+  tasks:[
+   ...['attended','confirmed','open','attempt'].map(id=>({id:'mcr-'+id,clientId:id,source:'MCR',
+    status:'Aberta',text:'Prioridade: recompra ultrapassou 120% do ciclo',date:day})),
+   {id:'return',clientId:'attended',status:'Aberta',text:'Retorno combinado',date:day},
+  ],
+ };
+ const result=crm.overview(state,day);
+ const activity=new Map(result.clients.map(row=>[row.client.id,row]));
+ assert.equal(activity.get('attended').attended,true);
+ assert.equal(activity.get('confirmed').attended,false);
+ assert.equal(activity.get('confirmed').lastOrderConfirmation,'2026-12-03');
+ assert.equal(activity.get('attempt').covered,false);
+ assert.deepEqual(result.pending.filter(x=>x.kind==='task').map(x=>x.id),['return']);
+ assert.deepEqual(result.routineReminders.map(x=>x.clientId),['open','attempt']);
 }

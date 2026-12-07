@@ -13,6 +13,7 @@ from psycopg.types.json import Jsonb
 TZ = ZoneInfo('America/Belem')
 CHANNELS = {'Farma', 'Alimentar', 'Cosméticos', 'Especializada', 'Departamento', 'Salão', 'Atacado'}
 BUYING = {'Confirmado', 'Faturado', 'Entregue'}
+PRIORITY_RULES_VERSION = 2
 router = APIRouter(prefix='/api/strategy', tags=['TDC / SRI / MCR'])
 _services = {}
 
@@ -144,7 +145,9 @@ def cadence(client, orders, visits=(), today=None):
 
 def mcr_task(client, info, previous, today, needs_review, contacts):
     last_purchase = local_date(info['lastPurchase'])
-    last_activity = max([d for d in [last_purchase, *contacts] if d and d <= today], default=None)
+    last_confirmation = local_date(info.get('lastOrderConfirmation'))
+    last_activity = max((d for d in (last_purchase, last_confirmation, *contacts) if d and d <= today),
+                        default=None)
     due = last_activity + timedelta(days=7) if last_activity else today
     if info['reorderAlert']:
         threshold = math.floor(info['cycleDaysExact'] * 1.2) + 1
@@ -152,6 +155,11 @@ def mcr_task(client, info, previous, today, needs_review, contacts):
         due = max(due, reorder_due)
     elif info['status'] == 'Inativo':
         due = max(due, last_purchase + timedelta(days=60))
+
+    coverage = monthly_coverage(info, today)
+    if coverage:
+        next_month = (today.replace(day=28) + timedelta(days=4)).replace(day=1)
+        due = max(due, next_month)
 
     same_owner = previous.get('user') == client.get('owner', '')
     status = previous.get('status', 'Aberta')
@@ -167,6 +175,8 @@ def mcr_task(client, info, previous, today, needs_review, contacts):
         'priority': 'Alta' if info['reorderAlert'] else 'Normal', 'cycleDays': info['cycleMeanDays'],
         'notes': 'MCR · ' + info['status'], 'source': 'MCR',
     }
+    if coverage:
+        task['deferredReason'] = coverage
     if status != 'Aberta':
         task['completedAt'] = completed.isoformat()
         if previous.get('completedByVisitId'):
@@ -184,8 +194,8 @@ def real_contact(kind, item):
 
 
 def contact_date(item):
-    value = item.get('at') or item.get('date')
-    if item.get('at'):
+    value = item.get('at') or item.get('date') or item.get('checkOut')
+    if isinstance(value, str) and 'T' in value:
         try:
             timestamp = datetime.fromisoformat(value)
             if timestamp.tzinfo is not None:
@@ -195,13 +205,43 @@ def contact_date(item):
     return local_date(value)
 
 
+def last_order_confirmation(orders, today):
+    dates = []
+    for order in orders:
+        if order.get('status') not in BUYING:
+            continue
+        order_date = local_date(order.get('date'))
+        if not order_date or order_date > today:
+            continue
+        dates.append(order_date)
+        dates.extend(day for event in (order.get('stageHistory') or [])
+                     if event.get('stage') == 'Confirmado'
+                     and (day := contact_date(event)) and day <= today)
+    return max(dates, default=None)
+
+
+def monthly_coverage(info, today):
+    for field, reason in (('lastAttendance', 'Atendimento registrado no mês'),
+                          ('lastOrderConfirmation', 'Pedido confirmado no mês')):
+        event_date = local_date(info.get(field))
+        if event_date and today.replace(day=1) <= event_date <= today:
+            return reason
+    return ''
+
+
 def refresh_client(con, client_id):
     con.execute("SELECT payload FROM entities WHERE kind='client' AND id=%s FOR UPDATE",(client_id,))
     client = record(con, 'client', client_id)
     rows = con.execute("SELECT kind,payload FROM entities WHERE kind IN ('order','visit','interaction') AND payload->>'clientId'=%s", (client_id,)).fetchall()
     today = datetime.now(TZ).date()
-    info = cadence(client, [p for k,p in rows if k=='order'], [p for k,p in rows if k!='order'], today)
-    contacts = [contact_date(p) for k,p in rows if real_contact(k,p)]
+    orders = [p for k,p in rows if k=='order']
+    info = cadence(client, orders, [p for k,p in rows if k!='order'], today)
+    contacts = [d for k,p in rows if real_contact(k,p) and (d := contact_date(p)) and d <= today]
+    attendance = max(contacts, default=None)
+    confirmation = last_order_confirmation(orders, today)
+    info.update(priorityRulesVersion=PRIORITY_RULES_VERSION,
+                lastAttendance=attendance.isoformat() if attendance else None,
+                lastOrderConfirmation=confirmation.isoformat() if confirmation else None)
     client['mcr'] = info
     put(con, 'client', client)
     task_id = 'mcr-' + client_id
@@ -516,8 +556,11 @@ def tick():
         config = provider_config()
         for client in clients:
             info = client.get('mcr',{})
-            if info.get('evaluatedDate') != now.date().isoformat():
-                info = refresh_client(con,client['id'])
+            if (info.get('evaluatedDate') != now.date().isoformat()
+                    or info.get('priorityRulesVersion') != PRIORITY_RULES_VERSION):
+                client['mcr'] = refresh_client(con,client['id'])
+        for client in clients:
+            info = client['mcr']
             if not settings.get('enabled') or not config or now.weekday()>=5 or not 9<=now.hour<18: continue
             if not client.get('mcrConsent',{}).get('enabled') or info['nextContact']>now.date().isoformat(): continue
             try: payload = template_payload(client.get('phone',''),settings,client)

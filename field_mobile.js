@@ -4,7 +4,7 @@ window.L2Field=(()=>{
  const active=()=>query.matches&&!!s.token&&!s.mustChangePassword;
  const home=renderSalesHome,nav=workspaceNav;
  let filter='due';
- function rows(){const scope=salesScope();return [...scope.tasks.filter(t=>!CRMOperations.closed(t.status)&&t.date).map(t=>({clientId:t.clientId,date:t.date,text:t.text||'Retorno',kind:'Atividade',taskId:t.user===s.user&&CRMOperations.attendanceTask(t)?t.id:''})),...scope.opportunities.filter(o=>!['Ganho','Perdido','Pós-venda'].includes(o.stage)&&o.followUp).map(o=>({clientId:o.clientId,date:o.followUp,text:o.stage,kind:'Negociação'}))].sort((a,b)=>a.date.localeCompare(b.date));}
+ function rows(){const scope=salesScope();return [...scope.tasks.filter(t=>!CRMOperations.closed(t.status)&&!CRMOperations.routineReminder(t)&&t.date).map(t=>({clientId:t.clientId,date:t.date,text:t.text||'Retorno',kind:'Atividade',taskId:t.user===s.user&&CRMOperations.attendanceTask(t)?t.id:''})),...scope.opportunities.filter(o=>!['Ganho','Perdido','Pós-venda'].includes(o.stage)&&o.followUp).map(o=>({clientId:o.clientId,date:o.followUp,text:o.stage,kind:'Negociação'}))].sort((a,b)=>a.date.localeCompare(b.date));}
  function action(label,id,fn){return sectionAllowed(id)?`<button type="button" data-field-go="${id}">${label}</button>`:'';}
 
  function goalModel(month=today().slice(0,7)){
