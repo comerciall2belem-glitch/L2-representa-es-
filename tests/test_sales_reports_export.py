@@ -21,19 +21,26 @@ class SalesReportsExportTests(unittest.TestCase):
         self.payload={'title':'Vendas Belém','period':'Descrição '+('detalhada '*40),'headers':['Cliente','Valor'],'rows':[['=HYPERLINK("exemplo")',123.45],['Cliente Belém',200]]}
     def post(self,ext,payload=None):
         return self.client.post('/api/sales-reports/export/'+ext,json=payload or self.payload,headers=self.headers)
-    def test_all_ten_reports_export_to_both_formats(self):
+    def test_all_eleven_reports_export_to_both_formats(self):
         with tempfile.TemporaryDirectory() as tmp:
             output=Path(tmp)/'reports.json'
             subprocess.run(['node',str(Path(__file__).with_name('sales_reports.cjs')),str(output)],check=True)
             reports=json.loads(output.read_text())
-        self.assertEqual(len(reports),10)
+        self.assertEqual(len(reports),11)
         for report in reports:
             for ext in ['pdf','xlsx']:
                 with self.subTest(report=report['title'],extension=ext):
                     response=self.post(ext,report)
                     self.assertEqual(response.status_code,200,response.text if response.status_code!=200 else '')
-                    if ext=='pdf': self.assertGreaterEqual(len(PdfReader(io.BytesIO(response.content)).pages),1)
-                    else: self.assertEqual(load_workbook(io.BytesIO(response.content)).active.max_row,3+len(report['rows']))
+                    if ext=='pdf':
+                        self.assertEqual(response.headers['content-type'],'application/pdf')
+                        pages=PdfReader(io.BytesIO(response.content)).pages
+                        self.assertIn(report['headers'][0],pages[0].extract_text())
+                    else:
+                        self.assertEqual(response.headers['content-type'],'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+                        sheet=load_workbook(io.BytesIO(response.content)).active
+                        self.assertEqual([cell.value for cell in sheet[3]],report['headers'])
+                        self.assertEqual(sheet.max_row,3+len(report['rows']))
     def test_excel_preserves_numbers_and_does_not_execute_text(self):
         workbook=load_workbook(io.BytesIO(self.post('xlsx').content));sheet=workbook.active
         self.assertEqual(sheet['A4'].data_type,'s');self.assertEqual(sheet['B4'].value,123.45)
