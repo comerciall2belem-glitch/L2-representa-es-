@@ -63,6 +63,23 @@ class LogicTests(unittest.TestCase):
         self.assertFalse(real_contact('interaction',{'type':'WhatsApp','text':'Tabela','tableId':'BT-PA'}))
         self.assertTrue(real_contact('visit',{'result':'Contato remoto'}))
 
+    def test_monthly_priority_uses_confirmation_without_counting_a_visit(self):
+        from strategic_crm import last_order_confirmation, mcr_task, monthly_coverage
+        today=date(2026,12,7)
+        orders=[{'clientId':'a','status':'Confirmado','date':'2026-11-18',
+                 'stageHistory':[{'stage':'Confirmado','at':'2026-12-03T00:30:00Z'}]},
+                {'clientId':'a','status':'Cancelado','date':'2026-12-06'}]
+        last=last_order_confirmation(orders,today)
+        self.assertEqual(last,date(2026,12,2))
+        client={'id':'a','owner':'Erika'}
+        info={**cadence(client,orders,today=today),'lastOrderConfirmation':last.isoformat()}
+        task=mcr_task(client,info,{},today,False,[])
+        self.assertEqual(task['date'],'2027-01-01')
+        self.assertEqual(task['deferredReason'],'Pedido confirmado no mês')
+        self.assertEqual(monthly_coverage({**info,'lastAttendance':'2026-12-04'},today),
+                         'Atendimento registrado no mês')
+        self.assertFalse(monthly_coverage(info,date(2027,1,1)))
+
     def test_route_respects_hours_scope_and_missing_coordinates(self):
         clients=[{'id':'open','state':'PA','city':'Belém','latitude':-1.45,'longitude':-48.49,'opens':'10:00','closes':'12:00'},
                  {'id':'closed','state':'PA','city':'Belém','latitude':-1.451,'longitude':-48.49,'opens':'09:00','closes':'09:20'},

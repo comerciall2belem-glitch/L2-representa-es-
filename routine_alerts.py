@@ -31,7 +31,14 @@ def select_alerts(clients,orders,reviews,prefs,today):
     remaining=max(0,prefs.dailyLimit-reviewed_today);rows=[]
     if not prefs.enabled:return [],remaining
     for client in clients:
-        info=crm.cadence(client,orders_by_client.get(client['id'],[]),today=today);age=info['daysSincePurchase']
+        client_orders=orders_by_client.get(client['id'],[])
+        coverage=dict(client.get('mcr') or {})
+        confirmation=crm.last_order_confirmation(client_orders,today)
+        if confirmation:
+            coverage['lastOrderConfirmation']=max(confirmation.isoformat(),coverage.get('lastOrderConfirmation') or '')
+        if crm.monthly_coverage(coverage,today):
+            continue
+        info=crm.cadence(client,client_orders,today=today);age=info['daysSincePurchase']
         if age is None:continue
         threshold=info['cycleDays'] if info['cycleSource']=='Histórico' else prefs.fallbackDays
         if age<=threshold:continue

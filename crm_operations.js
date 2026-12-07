@@ -6,7 +6,41 @@
  const date=x=>{if(typeof x!=='string')return '';const d=x.trim().slice(0,10);if(!/^\d{4}-\d{2}-\d{2}$/.test(d))return '';const parsed=new Date(d+'T12:00:00Z');return Number.isFinite(parsed.getTime())&&parsed.toISOString().slice(0,10)===d?d:'';};
  const dayNumber=x=>Date.parse(date(x)+'T12:00:00Z')/86400000;
  const businessDays=month=>{const result=[];const [y,m]=month.split('-').map(Number);for(let d=1;d<=31;d++){const x=new Date(Date.UTC(y,m-1,d,12));if(x.getUTCMonth()!==m-1)break;if(x.getUTCDay()>0&&x.getUTCDay()<6)result.push(x.toISOString().slice(0,10));}return result;};
- const routineReminder=x=>x.source==='MCR'&&x.text==='Contato de acompanhamento'&&(!x.priority||x.priority==='Normal')&&!x.sourceVisitId&&!x.sourceOpportunityId;
+ const routineReminder=x=>x.source==='MCR'&&!x.sourceVisitId&&!x.sourceOpportunityId&&!x.sourceInteractionId;
+ const attendedInteraction=i=>['Conversa','Ligação','WhatsApp','E-mail','Reunião','Pós-venda'].includes(i.type)&&
+  String(i.text||'').trim()&&i.source!=='MCR'&&!i.tableId;
+ const localCalendar=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Belem'});
+ function activityDate(raw){
+  if(typeof raw==='string'&&/T.*(?:Z|[+-][0-9]{2}:[0-9]{2})$/i.test(raw)){
+   const instant=new Date(raw);
+   if(Number.isFinite(instant.getTime()))return localCalendar.format(instant);
+  }
+  return date(raw);
+ }
+ function clientActivity(state,day){
+  const facts=new Map((state.clients||[]).map(c=>[c.id,{}]));
+  function record(id,field,value){
+   const row=facts.get(id),d=activityDate(value);
+   if(row&&d&&d<=day&&d>(row[field]||''))row[field]=d;
+  }
+  for(const c of state.clients||[]){
+   record(c.id,'lastAttendance',c.mcr?.lastAttendance);
+   record(c.id,'lastOrderConfirmation',c.mcr?.lastOrderConfirmation);
+  }
+  for(const v of state.visits||[])if(attendedVisit(v))record(v.clientId,'lastAttendance',v.at||v.date||v.checkOut);
+  for(const i of state.interactions||[])if(attendedInteraction(i))record(i.clientId,'lastAttendance',i.at||i.date);
+  for(const o of state.orders||[]){
+   if(!['Confirmado','Faturado','Entregue'].includes(o.status)||!date(o.date)||date(o.date)>day)continue;
+   record(o.clientId,'lastOrderConfirmation',o.date);
+   for(const h of o.stageHistory||[])if(h.stage==='Confirmado')record(o.clientId,'lastOrderConfirmation',h.at);
+  }
+  for(const row of facts.values()){
+   row.attended=Boolean(row.lastAttendance?.startsWith(day.slice(0,7)));
+   row.orderConfirmed=Boolean(row.lastOrderConfirmation?.startsWith(day.slice(0,7)));
+   row.covered=row.attended||row.orderConfirmed;
+  }
+  return facts;
+ }
  function opportunityAction(o,tasks){
   const linked=(tasks||[]).filter(t=>t.sourceOpportunityId===o.id&&t.clientId===o.clientId&&(t.user||t.owner)===o.owner);
   const ranked=xs=>xs.slice().sort((a,b)=>String(b.updatedAt||b.date||'').localeCompare(String(a.updatedAt||a.date||''))||String(b.id||'').localeCompare(String(a.id||'')));
@@ -21,7 +55,7 @@
   const last=new Map();
   const add=(id,raw)=>{let d=date(raw);if(d&&d<=day&&(!last.has(id)||last.get(id)<d))last.set(id,d)};
   for(const v of state.visits||[])if(attendedVisit(v))add(v.clientId,v.date||v.checkOut);
-  for(const i of state.interactions||[])if(['Conversa','Ligação','WhatsApp','E-mail','Reunião','Pós-venda'].includes(i.type)&&String(i.text||'').trim())add(i.clientId,i.date||i.at);
+  for(const i of state.interactions||[])if(attendedInteraction(i))add(i.clientId,activityDate(i.at||i.date));
   return rows.filter(o=>o.id&&clients.has(o.clientId)&&!seen.has(o.id)&&seen.add(o.id)).map(o=>{
    const stage=canonical(o.stage),active=!closed(stage),age=last.has(o.clientId)?dayNumber(day)-dayNumber(last.get(o.clientId)):null,action=opportunityAction(o,state.tasks);
    return {...o,stage,active,age,action,alert:active&&(age===null||age>=7||!action.date||!action.text||action.date<day)};
@@ -47,9 +81,9 @@
   return [...work.values()];
  }
  function overview(state,day){
-  const ids=new Set(state.clients.map(c=>c.id)),pending=new Map(),events=[];
+  const activity=clientActivity(state,day),ids=new Set(activity.keys()),pending=new Map();
   const add=(key,x)=>{if(!pending.has(key))pending.set(key,x)};
-  const routineReminders=(state.tasks||[]).filter(x=>!closed(x.status)&&routineReminder(x)&&(!x.clientId||ids.has(x.clientId)));
+  const routineReminders=(state.tasks||[]).filter(x=>!closed(x.status)&&routineReminder(x)&&ids.has(x.clientId)&&!activity.get(x.clientId).covered);
   const inactiveOpportunities=new Set((state.opportunities||[]).filter(o=>closed(o.stage)).map(o=>o.id));
   for(const x of state.tasks||[])if(!inactiveOpportunities.has(x.sourceOpportunityId)&&!routineReminder(x)&&!closed(x.status)&&(!x.clientId||ids.has(x.clientId)))add(x.sourceVisitId?'visit:'+x.sourceVisitId:x.sourceOpportunityId?'opportunity:'+x.sourceOpportunityId:'task:'+x.id,{...x,kind:'task',due:date(x.date),title:x.text});
   for(const x of state.visits||[])if(!(state.tasks||[]).some(t=>t.sourceVisitId===x.id&&closed(t.status))&&ids.has(x.clientId)&&x.next&&x.returnDate&&!closed(x.nextStatus))add('visit:'+x.id,{...x,kind:'visit',due:date(x.returnDate),title:x.next});
@@ -70,12 +104,12 @@
    const dates=[...new Set(orders.map(o=>o.date))],gaps=dates.slice(1).map((d,i)=>dayNumber(d)-dayNumber(dates[i])).filter(n=>n>0).sort((a,b)=>a-b);
    const cadence=gaps.length>=2?gaps.length%2?gaps[Math.floor(gaps.length/2)]:(gaps[gaps.length/2-1]+gaps[gaps.length/2])/2:null;
    const last=dates.at(-1),reorderDate=cadence!==null?new Date((dayNumber(last)+Math.round(cadence))*86400000).toISOString().slice(0,10):null;
-   const attended=[...attendedVisits,...(state.interactions||[]).filter(i=>['Conversa','Ligação','WhatsApp','E-mail','Reunião','Pós-venda'].includes(i.type)&&String(i.text||'').trim())].some(v=>v.clientId===c.id&&date(v.date||v.at).startsWith(day.slice(0,7))&&date(v.date||v.at)<=day);
+   const facts=activity.get(c.id),reorderSuggested=!facts.covered&&reorderDate&&reorderDate<=day;
    const ticket=orders.length?orders.reduce((n,o)=>n+Number(o.amount||0),0)/orders.length:null;
    const open=(state.opportunities||[]).filter(o=>o.clientId===c.id&&!closed(o.stage)),amount=open.reduce((n,o)=>n+Number(o.amount||0),0);
-   return {client:c,attended,cadence,reorderDate,ticket,potential:open.length?amount:reorderDate&&reorderDate<=day?ticket:null,basis:open.length?'Oportunidades abertas':reorderDate&&reorderDate<=day?'Ticket histórico · recompra prevista':'Sem base suficiente'};
+   return {client:c,...facts,cadence,reorderDate,ticket,potential:open.length?amount:reorderSuggested?ticket:null,basis:open.length?'Oportunidades abertas':reorderSuggested?'Ticket histórico · recompra prevista':facts.covered?'Movimentação no mês':'Sem base suficiente'};
   });
-  return {routineReminders,pending:rows,overdue:rows.filter(x=>x.due&&x.due<day).length,withoutService:clients.filter(x=>!x.attended),reorders:clients.filter(x=>x.reorderDate&&x.reorderDate<=day),clients,potential:clients.reduce((n,x)=>n+(x.potential||0),0),unknownPotential:clients.filter(x=>x.potential===null).length};
+  return {routineReminders,pending:rows,overdue:rows.filter(x=>x.due&&x.due<day).length,withoutService:clients.filter(x=>!x.attended),reorders:clients.filter(x=>!x.covered&&x.reorderDate&&x.reorderDate<=day),clients,potential:clients.reduce((n,x)=>n+(x.potential||0),0),unknownPotential:clients.filter(x=>x.potential===null).length};
  }
  function targets(state,day,user,all,brandTotals,seller){
   const month=day.slice(0,7),days=businessDays(month),weekday=new Date(day+'T12:00:00Z').getUTCDay(),monday=dayNumber(day)-(weekday===0?6:weekday-1),week=days.filter(d=>dayNumber(d)>=monday&&dayNumber(d)<monday+7);
@@ -112,11 +146,11 @@
  function sellerDay(state,day,user,seller){
   const own=x=>(x.owner||x.user)===user, valid=o=>['Confirmado','Faturado','Entregue'].includes(o.status), visits=(state.visits||[]).filter(v=>v.user===user&&attendedVisit(v)), interactions=(state.interactions||[]).filter(own), contacts=d=>new Set([...visits.filter(v=>date(v.date)===d),...interactions.filter(v=>date(v.date||v.at)===d)].map(v=>v.clientId).filter(Boolean)), routes=(state.routes||[]).filter(v=>v.user===user&&!closed(v.status)&&v.status!=='Cliente ausente'), orders=(state.orders||[]).filter(o=>seller(o)===user&&valid(o)), clients=(state.clients||[]).filter(own), tasks=(state.tasks||[]).filter(own), opportunities=(state.opportunities||[]).filter(own);
   const ids=new Set(clients.map(c=>c.id));const scoped={...state,clients,tasks,opportunities,visits,interactions,routes,orders,officeActions:[],officeCommercial:[],officeAdministrative:[],fulfillments:(state.fulfillments||[]).filter(own)};
-  const pending=overview(scoped,day).pending.filter(x=>x.due&&x.due<=day), todayContacts=contacts(day), prospects=new Set((state.leads||[]).filter(x=>own(x)&&date(x.createdAt)===day).map(x=>x.taxId||x.id).filter(Boolean));
+  const pending=overview(scoped,day).pending.filter(x=>x.kind!=='fulfillment'&&x.due&&x.due<=day), todayContacts=contacts(day), prospects=new Set((state.leads||[]).filter(x=>own(x)&&date(x.createdAt)===day).map(x=>x.taxId||x.id).filter(Boolean));
   const weekday=new Date(day+'T12:00:00Z').getUTCDay(), monday=dayNumber(day)-(weekday===0?6:weekday-1);
   const week=Array.from({length:6},(_,i)=>{const d=new Date((monday+i)*86400000).toISOString().slice(0,10),planned=routes.filter(v=>date(v.date)===d),actual=contacts(d);return {date:d,planned:new Set(planned.map(v=>v.clientId).filter(Boolean)).size,attended:actual.size,sales:orders.filter(o=>date(o.date)===d).reduce((n,o)=>n+Number(o.amount||0),0)}});
   return {planned:week.find(x=>x.date===day)?.planned||0,attended:todayContacts.size,prospects:prospects.size,pending:pending.length,priorities:dailyPriorities(pending,clients,day,user),orders:orders.filter(o=>date(o.date)===day).length,sales:orders.filter(o=>date(o.date)===day).reduce((n,o)=>n+Number(o.amount||0),0),week};
  }
- root.CRMOperations={b2bFacts,opportunityAction,sellerDay,routineReminder,historicalForecast,attendedVisit,attendanceTask,orderWork,overview,targets,businessDays,closed,filterPending,dailyPriorities};
+ root.CRMOperations={b2bFacts,opportunityAction,sellerDay,routineReminder,historicalForecast,attendedVisit,attendedInteraction,activityDate,clientActivity,attendanceTask,orderWork,overview,targets,businessDays,closed,filterPending,dailyPriorities};
  if(typeof module!=='undefined')module.exports=root.CRMOperations;
 })(typeof window==='undefined'?globalThis:window);

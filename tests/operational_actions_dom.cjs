@@ -26,6 +26,7 @@ const {JSDOM,VirtualConsole}=require(process.env.L2_JSDOM||'jsdom');
   tasks:[
    {id:'call',clientId:id,user:'Ana Paula',date:day,status:'Aberta',type:'Ligação',text:'Retornar ligação'},
    {id:'manual',clientId:id,user:'Erika',date:day,status:'Aberta',text:'Revisar recompras'},
+   {id:'mcr-'+id,clientId:id,user:'Erika',date:day,status:'Aberta',source:'MCR',text:'Alerta automático de recompra'},
   ],
   orders:[{id:'order',clientId:id,date:day,status:'Confirmado',orderNumber:91,amount:120,brand:'BT',items:[{brand:'BT',sku:'BT1',quantity:1,unitPrice:120}]}],
   routes:[{id:'route',clientId:id,user:'Erika',date:day,status:'Planejado',objective:'Visita agendada'}],
@@ -70,7 +71,8 @@ const {JSDOM,VirtualConsole}=require(process.env.L2_JSDOM||'jsdom');
  view.click();
  const drawer=doc.getElementById('clientWorkspaceDrawer');
  assert(drawer.open);
- assert(drawer.querySelector('#clientServiceHistory'));
+ assert.match(drawer.querySelector('#clientServiceHistory').textContent,/Pedido confirmado no mês/);
+ assert(!drawer.querySelector('[data-live-work=agenda]').textContent.includes('Alerta automático de recompra'));
  assert(drawer.querySelector('#clientAttachmentsIndex'));
  assert.equal(doc.activeElement.id,'clientServiceHistory');
  press(drawer,/Consultar arquivos/);
@@ -112,7 +114,9 @@ const {JSDOM,VirtualConsole}=require(process.env.L2_JSDOM||'jsdom');
  assert.equal(doc.getElementById('recordForm').elements.namedItem('Demanda ou problema').value,'Conferir material');
  w.show('hoje');
  press(doc,/Próximas/);
- press(row(/Pedido · Conferência/),/Acompanhar pedido/);
+ assert(!doc.querySelector('[data-live-work=agenda]').textContent.includes('Pedido · Conferência'));
+ press(doc.querySelector('[data-live-work=agenda]'),/Acompanhar pedidos em Operações/);
+ press(doc.getElementById('app'),/^Iniciar$/);
  assert.equal(doc.getElementById('fulfillmentForm').elements.orderId.value,'order');
  press(doc,/Confrontar NF-e/);
  await new Promise(resolve=>setTimeout(resolve,0));
