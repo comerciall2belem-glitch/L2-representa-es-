@@ -89,7 +89,9 @@
   for(const x of state.visits||[])if(!(state.tasks||[]).some(t=>t.sourceVisitId===x.id&&closed(t.status))&&ids.has(x.clientId)&&x.next&&x.returnDate&&!closed(x.nextStatus))add('visit:'+x.id,{...x,kind:'visit',due:date(x.returnDate),title:x.next});
   for(const x of state.opportunities||[])if(ids.has(x.clientId)&&!closed(x.stage)){const a=opportunityAction(x,state.tasks);if(a.date||a.text)add('opportunity:'+x.id,{...x,kind:'opportunity',due:a.date,title:a.text||'Retornar negociação '+x.brand});}
   const attendedVisits=(state.visits||[]).filter(attendedVisit);
-  for(const x of state.routes||[])if(ids.has(x.clientId)&&!closed(x.status)&&x.status!=='Cliente ausente'&&!attendedVisits.some(v=>
+  // An overdue generic visit is superseded by a later real attendance by the same seller; retain the route record for audit.
+  const supersededRoute=x=>date(x.date)&&date(x.date)<day&&!String(x.objective||'').trim()&&!x.brand&&Boolean(x.user)&&attendedVisits.some(v=>v.clientId===x.clientId&&v.user===x.user&&date(v.date)>=date(x.date)&&date(v.date)<=day);
+  for(const x of state.routes||[])if(ids.has(x.clientId)&&!closed(x.status)&&x.status!=='Cliente ausente'&&!supersededRoute(x)&&!attendedVisits.some(v=>
    v.clientId===x.clientId&&(v.routeId?v.routeId===x.id:v.date===x.date&&(!v.user||!x.user||v.user===x.user))
   ))add('route:'+x.id,{...x,kind:'route',due:date(x.date),title:x.objective||'Atendimento agendado'});
   for(const collection of ['officeActions','officeCommercial','officeAdministrative'])for(const x of state[collection]||[])if(!closed(x.Status)&&!(/financeiro/i.test(x['Área']||'')))add(collection+':'+x.id,{...x,kind:'office',collection,due:date(x.Prazo||x['Data retorno']),title:x['Demanda ou problema']||x['Próxima ação']||x.Demanda||x.Atividade||'Pendência do escritório',user:x.Responsável});
