@@ -295,6 +295,10 @@ def enforce_order(con, order, previous=None):
     discount = money(order.get('discountPercent', 0))
     # Confirmed commercial conditions cannot be rewritten through a status update.
     if previous.get('status') in ('Confirmado','Faturado','Entregue'):
+        if order.get('status') in ('Orçamento', 'Pendente'):
+            raise HTTPException(409, 'Pedido confirmado: não pode voltar a orçamento ou pendente')
+        if order.get('status') not in ('Confirmado', 'Faturado', 'Entregue', 'Cancelado'):
+            raise HTTPException(400, 'Situação do pedido inválida')
         for key in ('clientId','sellerResponsible','priceTable','paymentTerms','items'):
             if key in previous and order.get(key) != previous.get(key):
                 raise HTTPException(409, 'Pedido confirmado: condições comerciais imutáveis')

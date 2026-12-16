@@ -1620,56 +1620,71 @@ def sync(data: Sync, authorization: str | None = Header(default=None)):
                         raise HTTPException(400, 'Escolha a tabela de preços PA ou AP')
                     if not price_table_matches_client(customer[0].get('state'), obj.get('priceTable')):
                         raise HTTPException(400, 'Cliente do Pará usa PA; cliente do Amapá pode usar PA ou AP')
-                    existing_cpq = bool(previous_entity and previous_entity[0].get('cpqQuoteId'))
-                    if existing_cpq:
-                        cpq.enforce_order(con, obj, previous_entity[0])
-                    total = Decimal('0')
-                    brands=set()
-                    for item in obj['items']:
-                        if not isinstance(item, dict) or not isinstance(item.get('sku'), str) or not item['sku'].strip():
-                            raise HTTPException(400, 'SKU inválido')
-                        item_brand=str(item.get('brand') or obj.get('brand') or '').strip()
-                        if not item_brand or item_brand=='Multimarcas': raise HTTPException(400,'Indústria do item obrigatória')
-                        brands.add(item_brand)
-                        table={'id':item['tableId']} if existing_cpq else validate_table(con,{**item,'brand':item_brand,'state':price_table},item_brand,price_table,allowed_states=['AP','PA'] if client_uf=='AP' else ['PA'])
-                        item['tableId']=table['id']
-                        price_key = price_id({**item,'brand':item_brand,'sku':item['sku'].strip()})
-                        price_row = ({'price':item['unitPrice']},) if existing_cpq else con.execute("SELECT payload FROM entities WHERE kind='price' AND id=%s", (price_key,)).fetchone()
-                        if not price_row:
-                            raise HTTPException(400, f"Preço não cadastrado na tabela {price_table}: {item['sku']}")
-                        try:
-                            qty = Decimal(str(item['quantity']))
-                            unit = Decimal(str(price_row[0]['price']))
-                        except (KeyError, TypeError, ValueError, InvalidOperation):
-                            raise HTTPException(400, 'Quantidade ou preço inválido')
-                        if not qty.is_finite() or not unit.is_finite() or qty != qty.to_integral_value() or qty <= 0 or qty > 100000 or unit <= 0:
-                            raise HTTPException(400, 'Quantidade ou preço inválido')
-                        negotiated = item.pop('negotiatedUnitPrice', None)
-                        if negotiated is not None:
-                            if existing_cpq or obj.get('cpqQuoteId'):
-                                raise HTTPException(400, 'Pedidos do CPQ seguem o preço da proposta aprovada')
-                            raw_price = str(negotiated)
-                            if not re.fullmatch(r'[0-9]{1,7}(\.[0-9]{1,4})?', raw_price) or Decimal(raw_price) <= 0:
-                                raise HTTPException(400, 'Preço negociado deve ser positivo e ter até quatro casas decimais')
-                            unit = Decimal(raw_price)
-                            item['negotiatedUnitPrice'] = str(unit)
-                        item['unitPrice'] = str(unit)
-                        line_total = qty * unit
-                        if not existing_cpq:
+                    existing_order = previous_entity
+                    previous_order = existing_order[0] if existing_order else None
+                    existing_cpq = bool(previous_order and previous_order.get('cpqQuoteId'))
+                    frozen_direct_order = (
+                        previous_order and not existing_cpq
+                        and previous_order.get('status') in ('Confirmado', 'Faturado', 'Entregue')
+                    )
+                    if existing_cpq or frozen_direct_order:
+                        cpq.enforce_order(con, obj, previous_order)
+                    if frozen_direct_order:
+                        # Confirmed direct orders keep the commercial snapshot when their status changes.
+                        status = obj.get('status')
+                        obj = {**previous_order, 'status': status}
+                        if status != previous_order.get('status'):
+                            history = list(previous_order.get('stageHistory') or [])
+                            history.append({'stage': status, 'at': datetime.now(TZ).isoformat(), 'by': user})
+                            obj['stageHistory'] = history
+                    else:
+                        total = Decimal('0')
+                        brands=set()
+                        for item in obj['items']:
+                            if not isinstance(item, dict) or not isinstance(item.get('sku'), str) or not item['sku'].strip():
+                                raise HTTPException(400, 'SKU inválido')
+                            item_brand=str(item.get('brand') or obj.get('brand') or '').strip()
+                            if not item_brand or item_brand=='Multimarcas': raise HTTPException(400,'Indústria do item obrigatória')
+                            brands.add(item_brand)
+                            table={'id':item['tableId']} if existing_cpq else validate_table(con,{**item,'brand':item_brand,'state':price_table},item_brand,price_table,allowed_states=['AP','PA'] if client_uf=='AP' else ['PA'])
+                            item['tableId']=table['id']
+                            price_key = price_id({**item,'brand':item_brand,'sku':item['sku'].strip()})
+                            price_row = ({'price':item['unitPrice']},) if existing_cpq else con.execute("SELECT payload FROM entities WHERE kind='price' AND id=%s", (price_key,)).fetchone()
+                            if not price_row:
+                                raise HTTPException(400, f"Preço não cadastrado na tabela {price_table}: {item['sku']}")
+                            try:
+                                qty = Decimal(str(item['quantity']))
+                                unit = Decimal(str(price_row[0]['price']))
+                            except (KeyError, TypeError, ValueError, InvalidOperation):
+                                raise HTTPException(400, 'Quantidade ou preço inválido')
+                            if not qty.is_finite() or not unit.is_finite() or qty != qty.to_integral_value() or qty <= 0 or qty > 100000 or unit <= 0:
+                                raise HTTPException(400, 'Quantidade ou preço inválido')
+                            negotiated = item.pop('negotiatedUnitPrice', None)
                             if negotiated is not None:
-                                line_total = line_total.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
-                            item['subtotal'] = str(line_total.quantize(Decimal('0.01')))
-                        item['brand']=item_brand
-                        total += line_total
-                    obj['brand']='Multimarcas' if len(brands)>1 else next(iter(brands))
-                    obj['clientState'] = client_uf
-                    obj['priceTable'] = price_table
-                    obj['state'] = price_table
-                    obj['amount'] = float(total.quantize(Decimal('0.01')))
-                    existing_order = con.execute("SELECT payload FROM entities WHERE kind='order' AND id=%s",(entity_id,)).fetchone()
-                    attribute_order(con,user,obj,existing_order[0] if existing_order else None)
-                    cpq.enforce_order(con, obj, existing_order[0] if existing_order else None)
-                    validate_bella_order(con,obj,client_uf,user,existing_order[0] if existing_order else None)
+                                if existing_cpq or obj.get('cpqQuoteId'):
+                                    raise HTTPException(400, 'Pedidos do CPQ seguem o preço da proposta aprovada')
+                                raw_price = str(negotiated)
+                                if not re.fullmatch(r'[0-9]{1,7}(\.[0-9]{1,4})?', raw_price) or Decimal(raw_price) <= 0:
+                                    raise HTTPException(400, 'Preço negociado deve ser positivo e ter até quatro casas decimais')
+                                unit = Decimal(raw_price)
+                                item['negotiatedUnitPrice'] = str(unit)
+                            item['unitPrice'] = str(unit)
+                            line_total = qty * unit
+                            if not existing_cpq:
+                                if negotiated is not None:
+                                    line_total = line_total.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+                                item['subtotal'] = str(line_total.quantize(Decimal('0.01')))
+                            item['brand']=item_brand
+                            total += line_total
+                        obj['brand']='Multimarcas' if len(brands)>1 else next(iter(brands))
+                        obj['clientState'] = client_uf
+                        obj['priceTable'] = price_table
+                        obj['state'] = price_table
+                        obj['amount'] = float(total.quantize(Decimal('0.01')))
+                    attribute_order(con, user, obj, previous_order)
+                    cpq.enforce_order(con, obj, previous_order)
+                    if not frozen_direct_order:
+                        validate_bella_order(con, obj, client_uf, user, previous_order)
                     rate_row=con.execute('SELECT seller_commission_rate FROM app_users WHERE username=%s',(obj['sellerResponsible'],)).fetchone()
                     apply_seller_commission(obj,rate_row[0] if rate_row else None,existing_order[0] if existing_order else None)
                     if not existing_order and con.execute("SELECT 1 FROM archived_entities WHERE kind='order' AND id=%s",(entity_id,)).fetchone():

@@ -30,7 +30,7 @@
 
 .l2-brand-folder{grid-column:1/-1;border:1px solid var(--line);border-radius:14px;background:#fff;overflow:hidden}.l2-brand-folder>summary{display:flex;align-items:center;gap:14px;cursor:pointer;min-height:64px;padding:18px 20px;color:var(--brand);list-style:none}.l2-brand-folder>summary::-webkit-details-marker{display:none}.l2-brand-folder>summary::after{content:'+';margin-left:auto;font-size:24px;color:var(--accent)}.l2-brand-folder[open]>summary::after{content:'−'}.l2-brand-folder>summary strong{font-size:17px}.l2-brand-folder>summary small{color:#647973}.l2-brand-folder:not([open])>.l2-folder-content{display:none!important}.l2-folder-content{padding:0 18px 18px}.l2-folder-products{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px}.l2-folder-tables{margin-bottom:20px;padding:16px;background:#f4f6f5;border-radius:10px}.l2-folder-tables h4{margin:0 0 12px}.l2-folder-tables>div{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}@media(max-width:600px){.l2-brand-folder>summary{padding:16px 12px;gap:8px}.l2-folder-content{padding:0 10px 12px}.l2-folder-products{grid-template-columns:1fr}.l2-folder-tables>div{align-items:flex-start;flex-direction:column}}
 
-/* Keep order controls inside a reserved, visible action column. */
+/* Keep the action column in the table flow so it cannot cover the seller. */
 .l2-modern .order-register{max-width:100%;overflow:auto;scrollbar-gutter:stable;isolation:isolate}
 .l2-modern .order-register-table{width:100%;min-width:1135px;table-layout:fixed}
 .l2-modern .order-register-table th:nth-child(1){width:100px}
@@ -40,8 +40,8 @@
 .l2-modern .order-register-table th:nth-child(5){width:145px}
 .l2-modern .order-register-table th:nth-child(6){width:140px}
 .l2-modern .order-register-table th:nth-child(7){width:210px}
-.l2-modern .order-register-table th:last-child,.l2-modern .order-register-table td.order-actions{position:sticky;right:0;background:#fff;z-index:2;border-left:1px solid #dfe5e3;box-shadow:-4px 0 8px #203e470a}
-.l2-modern .order-register-table th:last-child{background:#edf3f2;z-index:3}
+.l2-modern .order-register-table th:last-child,.l2-modern .order-register-table td.order-actions{background:#fff;border-left:1px solid #dfe5e3}
+.l2-modern .order-register-table th:last-child{background:#edf3f2}
 .l2-modern .order-actions details,.l2-modern .order-actions details[open]{width:100%;min-width:0}
 .l2-modern .order-actions summary{min-height:44px;white-space:nowrap}
 .l2-modern .order-action-menu button{width:100%;min-height:44px;white-space:normal;overflow-wrap:anywhere}
