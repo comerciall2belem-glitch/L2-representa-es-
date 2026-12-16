@@ -27,7 +27,7 @@ class Cursor:
     def __iter__(self): return iter(self.rows)
 
 class FakeCon:
-    def __init__(self): self.orders={};self.number=0;self.client_state='PA'
+    def __init__(self): self.orders={};self.number=0;self.client_state='PA';self.catalog_price='35.52'
     def execute(self,sql,params=None):
         if sql.startswith('SELECT role,sectors FROM app_users WHERE username='):
             return Cursor(('Administradora', ['commercial', 'office']))
@@ -38,7 +38,9 @@ class FakeCon:
             return Cursor((self.number,))
         if "SELECT payload FROM entities WHERE kind='client'" in sql:return Cursor(({'state':self.client_state},))
         if "SELECT payload FROM entities WHERE kind='price_table'" in sql:return Cursor(({'id':'Bruna Tavares|PA','brand':'Bruna Tavares','state':'PA','active':True},))
-        if "SELECT payload FROM entities WHERE kind='price'" in sql:return Cursor(({'price':'35.52'},))
+        if "SELECT payload FROM entities WHERE kind='price'" in sql:return Cursor(({'price':self.catalog_price},) if self.catalog_price is not None else None)
+        if sql == 'SELECT payload FROM entities WHERE kind=%s AND id=%s' and params[0]=='order':
+            return Cursor((self.orders[params[1]],) if params[1] in self.orders else None)
         if "SELECT payload FROM entities WHERE kind='order'" in sql:return Cursor((self.orders[params[0]],) if params[0] in self.orders else None)
         if "SELECT 1 FROM archived_entities WHERE kind='order'" in sql:return Cursor()
         if sql.startswith('INSERT INTO entities(kind,id,payload)'):
@@ -93,3 +95,25 @@ class OrderNumberTests(unittest.TestCase):
             self.assertEqual(con.orders['ap-pa']['priceTable'],'PA')
             self.assertEqual(states,['AP'])
         finally:namespace['validate_bella_order']=original
+
+
+    def test_faturamento_preserves_confirmed_snapshot_when_catalog_price_is_missing(self):
+        con = FakeCon()
+        namespace['db'] = lambda: FakeDB(con)
+        namespace['auth'] = lambda token: 'Ana Paula'
+        original = {
+            'id': 'confirmed', 'clientId': 'client', 'brand': 'Bruna Tavares', 'priceTable': 'PA',
+            'sellerResponsible': 'Erika', 'orderNumber': 122, 'status': 'Confirmado', 'amount': 71.04,
+            'items': [{'brand': 'Bruna Tavares', 'sku': 'TESTE', 'quantity': 2, 'unitPrice': '35.52'}],
+            'stageHistory': [{'stage': 'Confirmado', 'at': '2026-11-18T15:00:00Z'}],
+        }
+        con.orders['confirmed'] = original
+        con.catalog_price = None
+        change = SimpleNamespace(type='order', data={**original, 'status': 'Faturado'}, changeId='billing')
+        namespace['sync'](SimpleNamespace(changes=[change]), 'token')
+        saved = con.orders['confirmed']
+        self.assertEqual(saved['status'], 'Faturado')
+        self.assertEqual(saved['stageHistory'][-1]['stage'], 'Faturado')
+        self.assertEqual(saved['orderNumber'], 122)
+        self.assertEqual(saved['items'], original['items'])
+        self.assertEqual(saved['amount'], original['amount'])

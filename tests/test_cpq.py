@@ -36,6 +36,14 @@ class LogicTests(unittest.TestCase):
         with self.assertRaises(HTTPException):cpq.enforce_order(None,{'status':'Pendente','discountPercent':'10'})
         with self.assertRaises(HTTPException):cpq.enforce_order(None,{'status':'Confirmado','discountPercent':'10'})
 
+    def test_confirmed_direct_order_rejects_stale_draft_but_accepts_billing(self):
+        previous = {'status': 'Confirmado', 'items': [{'sku': 'TESTE'}]}
+        for status in ('Orçamento', 'Pendente'):
+            with self.subTest(status=status), self.assertRaises(HTTPException) as rejected:
+                cpq.enforce_order(None, {**previous, 'status': status}, previous)
+            self.assertEqual(rejected.exception.status_code, 409)
+        cpq.enforce_order(None, {**previous, 'status': 'Faturado'}, previous)
+
     def test_existing_cpq_link_cannot_be_removed(self):
         with self.assertRaises(HTTPException):
             cpq.enforce_order(None,{'status':'Confirmado','discountPercent':'0'}, {'cpqQuoteId':'existing-quote'})
